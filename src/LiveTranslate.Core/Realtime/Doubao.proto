@@ -1,0 +1,55 @@
+syntax = "proto3";
+option csharp_namespace = "LiveTranslate.Core.Doubao";
+// S2T subset of the Volcengine AST v2 wire schema.
+// https://docs.volcengine.com/docs/doubao-voice/simultaneous-interpretation
+enum AstEvent {
+  UNKNOWN = 0;
+  START_SESSION = 100;
+  FINISH_SESSION = 102;
+  SESSION_STARTED = 150;
+  SESSION_CANCELED = 151;
+  SESSION_FINISHED = 152;
+  SESSION_FAILED = 153;
+  USAGE_RESPONSE = 154;
+  TASK_REQUEST = 200;
+  SOURCE_START = 650;
+  SOURCE_RESPONSE = 651;
+  SOURCE_END = 652;
+  TARGET_START = 653;
+  TARGET_RESPONSE = 654;
+  TARGET_END = 655;
+}
+message RequestMeta { string session_id = 6; }
+message BillingItem { string unit = 1; float quantity = 2; }
+message Billing { repeated BillingItem items = 1; int64 duration_msec = 2; }
+message ResponseMeta { int32 status_code = 3; string message = 4; Billing billing = 5; }
+message SourceAudio {
+  string format = 4;
+  string codec = 5;
+  int32 rate = 7;
+  int32 bits = 8;
+  int32 channel = 9;
+  bytes binary_data = 14;
+}
+message Corpus {
+  repeated string hot_words_list = 9;
+  map<string, string> glossary_list = 10;
+}
+message Parameters {
+  string mode = 1;
+  string source_language = 2;
+  string target_language = 3;
+  Corpus corpus = 100;
+}
+message TranslateRequest {
+  RequestMeta request_meta = 1;
+  AstEvent event = 2;
+  SourceAudio source_audio = 4;
+  Parameters request = 6;
+}
+message TranslateResponse {
+  ResponseMeta response_meta = 1;
+  AstEvent event = 2;
+  string text = 4;
+  string detected_language = 10;
+}

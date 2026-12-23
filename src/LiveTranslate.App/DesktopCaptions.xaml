@@ -1,0 +1,39 @@
+<Window x:Class="LiveTranslate.App.DesktopCaptions"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="桌面字幕" WindowStyle="None" ResizeMode="NoResize" AllowsTransparency="True"
+        Background="Transparent" Topmost="True" ShowActivated="False" ShowInTaskbar="False"
+        SizeToContent="Height" FontFamily="Segoe UI, Microsoft YaHei UI"
+        SizeChanged="Bar_SizeChanged">
+    <Border x:Name="Panel" Background="#E8131924" CornerRadius="16" BorderThickness="1"
+            BorderBrush="#40B9D2EE" MouseLeftButtonDown="Panel_MouseLeftButtonDown">
+        <Grid>
+            <StackPanel Margin="84,13" VerticalAlignment="Center" IsHitTestVisible="False">
+                <ScrollViewer x:Name="Original" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Hidden">
+                    <TextBlock x:Name="SourceLine" TextAlignment="Center" TextWrapping="Wrap"
+                               Foreground="#C1CDDF" LineStackingStrategy="BlockLineHeight"/>
+                </ScrollViewer>
+                <ScrollViewer x:Name="Translated" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Hidden">
+                    <TextBlock x:Name="TargetLine" TextAlignment="Center" TextWrapping="Wrap"
+                               Foreground="White" FontWeight="SemiBold" LineStackingStrategy="BlockLineHeight"/>
+                </ScrollViewer>
+            </StackPanel>
+            <Grid Margin="10,0">
+                <Grid.Style>
+                    <Style TargetType="Grid">
+                        <Setter Property="Visibility" Value="Hidden"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsMouseOver, ElementName=Panel}" Value="True">
+                                <Setter Property="Visibility" Value="Visible"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Grid.Style>
+                <Button x:Name="SourceButton" HorizontalAlignment="Left" Style="{StaticResource IconButton}"
+                        Width="68" FontSize="12" Foreground="#93DBFF" Click="ToggleSource"/>
+                <Button HorizontalAlignment="Right" Style="{StaticResource IconButton}" Content="×"
+                        FontSize="20" ToolTip="关闭桌面字幕" Click="CloseBar"/>
+            </Grid>
+        </Grid>
+    </Border>
+</Window>
