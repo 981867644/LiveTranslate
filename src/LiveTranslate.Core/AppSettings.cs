@@ -32,11 +32,12 @@ public sealed class AppSettings
     /// （例如 https://host/compatible-mode/v1，此时仅取域名）。
     /// </summary>
     public string? BaseUrl { get; set; }
+    public string BailianModel { get; set; } = string.Empty;
 
     /// <summary>cn-beijing 或 ap-southeast-1。</summary>
     public string Region { get; set; } = "cn-beijing";
 
-    public string TargetLanguage { get; set; } = "en";
+    public string TargetLanguage { get; set; } = "zh";
 
     /// <summary>source = 自动识别。</summary>
     public string SourceLanguage { get; set; } = "auto";
@@ -188,6 +189,7 @@ public sealed class AppSettings
         HotwordsText ??= string.Empty;
         ApiKey = ApiKey?.Trim();
         WorkspaceId = string.IsNullOrWhiteSpace(WorkspaceId) ? null : WorkspaceId.Trim();
+        BailianModel = BailianModel?.Trim() ?? string.Empty;
         BaseUrl = string.IsNullOrWhiteSpace(BaseUrl) ? null : BaseUrl.Trim();
     }
 }

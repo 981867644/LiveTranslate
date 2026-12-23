@@ -39,6 +39,7 @@ public partial class SettingsWindow : Window
         ApiKeyBox.Password = settings.ApiKey ?? string.Empty;
         ApiKeyText.Text = settings.ApiKey ?? string.Empty;
         WorkspaceBox.Text = settings.WorkspaceId ?? string.Empty;
+        BailianModelBox.Text = settings.BailianModel;
         BaseUrlBox.Text = settings.BaseUrl ?? string.Empty;
         HotwordsBox.Text = settings.HotwordsText ?? string.Empty;
         SensitivitySlider.Value = settings.VadSensitivity;
@@ -104,45 +105,12 @@ public partial class SettingsWindow : Window
         base.OnClosing(e);
     }
 
-    private void ResetProvider_Click(object sender, RoutedEventArgs e)
-    {
-        var name = ((ComboBoxItem)ProviderCombo.SelectedItem).Content;
-        if (MessageBox.Show(this, $"初始化「{name}」将清空该模型的凭据和自填内容，并恢复默认语言及参数。\n点击设置页的“保存”后生效。是否继续？",
-            "初始化模型", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
-            return;
-
-        ResetProvider();
-    }
-
-    private void ResetProvider()
+    private void ResetTranslationOptions_Click(object sender, RoutedEventArgs e)
     {
         var defaults = new AppSettings();
         defaults.SwitchProvider(ProviderCombo.SelectedIndex);
-        if (defaults.UseDoubao)
+        if (!defaults.UseDoubao && !defaults.UseTencent)
         {
-            DoubaoKeyBox.Clear();
-            DoubaoUrlBox.Clear();
-            DoubaoResourceBox.Clear();
-            DoubaoHotwordsBox.Clear();
-            DoubaoGlossaryBox.Clear();
-        }
-        else if (defaults.UseTencent)
-        {
-            TencentId.Clear();
-            TencentKeyBox.Clear();
-        }
-        else
-        {
-            ApiKeyBox.Clear();
-            ApiKeyText.Clear();
-            ShowKeyCheck.IsChecked = false;
-            ApiKeyText.Visibility = Visibility.Collapsed;
-            ApiKeyBox.Visibility = Visibility.Visible;
-            WorkspaceBox.Clear();
-            BaseUrlBox.Clear();
-            RegionCombo.SelectedItem = RegionCombo.Items.OfType<ComboBoxItem>()
-                .First(item => (string?)item.Tag == defaults.Region);
-            HotwordsBox.Text = defaults.HotwordsText;
             SensitivitySlider.Value = defaults.VadSensitivity;
             SilenceCombo.SelectedItem = defaults.SilenceDurationMs;
         }
@@ -176,6 +144,7 @@ public partial class SettingsWindow : Window
         Edited.TencentKey = TencentKeyBox.Password.Trim();
         Edited.ApiKey = ReadApiKey().Trim();
         Edited.WorkspaceId = WorkspaceBox.Text.Trim();
+        Edited.BailianModel = BailianModelBox.Text;
         Edited.BaseUrl = BaseUrlBox.Text.Trim();
         Edited.Region = (RegionCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "cn-beijing";
         _languages.Read(Edited);

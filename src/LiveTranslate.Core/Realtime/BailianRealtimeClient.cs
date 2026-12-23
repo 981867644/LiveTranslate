@@ -14,6 +14,7 @@ public sealed class RealtimeClientOptions
     public string? WorkspaceId { get; init; }
 
     /// <summary>用户填写的服务地址，可留空；填写时优先于业务空间与地域。</summary>
+    public string BailianModel { get; init; } = string.Empty;
     public string? BaseUrl { get; init; }
 
     /// <summary>cn-beijing 或 ap-southeast-1。</summary>
@@ -114,7 +115,7 @@ public sealed class BailianRealtimeClient : IAsyncDisposable
     {
         ObjectDisposedException.ThrowIf(_disposed != 0, this);
 
-        var endpoint = RealtimeProtocol.BuildEndpoint(_options.Region, _options.WorkspaceId, _options.BaseUrl);
+        var endpoint = RealtimeProtocol.BuildEndpoint(_options.Region, _options.WorkspaceId, _options.BaseUrl, _options.BailianModel);
         SetState(RealtimeConnectionState.Connecting, endpoint.Host);
 
         var socket = new ClientWebSocket();
@@ -455,7 +456,7 @@ public sealed class BailianRealtimeClient : IAsyncDisposable
         {
             case SessionCreatedEvent created:
                 SessionId = created.SessionId;
-                NegotiatedModel = created.Model ?? RealtimeProtocol.ModelId;
+                NegotiatedModel = created.Model ?? _options.BailianModel;
                 _sessionCreated.TrySetResult();
                 break;
 

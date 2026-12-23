@@ -110,7 +110,7 @@ public sealed class TranslationSession : IAsyncDisposable
             _message,
             _error,
             _phase == SessionPhase.Running,
-            _connectedModel ?? (_settings.UseDoubao ? "豆包同传 2.0" : _settings.UseTencent ? "腾讯 TRTC" : RealtimeProtocol.ModelId),
+            _connectedModel ?? (_settings.UseDoubao ? "豆包同传 2.0" : _settings.UseTencent ? "腾讯 TRTC" : _settings.BailianModel),
             (int)(Interlocked.Read(ref _sentBytes) / (RealtimeProtocol.InputSampleRate * 2)),
             _doubaoUsage is { } bill ? (long)bill.Total : usage?.Total ?? 0,
             _startedAtTicks == 0 ? null : new DateTime(Interlocked.Read(ref _startedAtTicks)))
@@ -158,6 +158,7 @@ public sealed class TranslationSession : IAsyncDisposable
             ApiKey = apiKey ?? "",
             WorkspaceId = _settings.WorkspaceId,
             BaseUrl = _settings.BaseUrl,
+            BailianModel = _settings.BailianModel,
             Region = _settings.Region,
             Session = options,
         };
@@ -239,7 +240,7 @@ public sealed class TranslationSession : IAsyncDisposable
             _runTask = Task.Run(() => RunAsync(runId, createClient, token), CancellationToken.None);
         }
 
-        SessionLog.Write($"START run={runId} source={sourceKind} model={(_settings.UseDoubao ? "豆包同传 2.0" : _settings.UseTencent ? "TRTC" : RealtimeProtocol.ModelId)} target={options.TargetLanguage}");
+        SessionLog.Write($"START run={runId} source={sourceKind} model={(_settings.UseDoubao ? "豆包同传 2.0" : _settings.UseTencent ? "TRTC" : _settings.BailianModel)} target={options.TargetLanguage}");
         RaiseStatus();
     }
 

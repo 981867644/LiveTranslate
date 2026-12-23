@@ -39,7 +39,7 @@
                         <TextBlock Text="译" FontSize="13" FontWeight="Bold" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     </Border>
                     <TextBlock Text="实时翻译字幕" FontSize="13" FontWeight="SemiBold" Margin="9,0,0,0" VerticalAlignment="Center"/>
-                    <TextBlock x:Name="ModelChip" Text="Qwen3.8" FontSize="10" Foreground="{StaticResource MutedBrush}"
+                    <TextBlock x:Name="ModelChip" MaxWidth="150" TextTrimming="CharacterEllipsis" FontSize="10" Foreground="{StaticResource MutedBrush}"
                                Margin="10,1,0,0" VerticalAlignment="Center" Padding="6,2" Background="#FF1F2735"/>
                 </StackPanel>
                 <StackPanel Grid.Column="2" Orientation="Horizontal" Margin="0,0,8,0" VerticalAlignment="Center">

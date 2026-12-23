@@ -76,6 +76,6 @@ public sealed class LanguageRules
         settings.SourceLanguage = Sources.FirstOrDefault(l => l.Code == source)?.Code ?? "auto";
         var targets = Targets(settings.SourceLanguage);
         settings.TargetLanguage = targets.FirstOrDefault(l => l.Code == target)?.Code
-            ?? (targets.Count > 2 ? "en" : targets[0].Code);
+            ?? targets[0].Code;
     }
 }

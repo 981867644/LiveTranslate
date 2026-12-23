@@ -40,7 +40,7 @@ internal sealed class LanguagePicker
         _loading = true;
         _source.ItemsSource = _rules.Sources;
         _source.SelectedItem = _rules.Sources.First(l => l.Code == settings.SourceLanguage);
-        _source.ToolTip = _rules == LanguageRules.Qwen38 ? "手动选择向 Qwen 3.8 发送实验性语言提示，实际识别以服务端为准" :
+        _source.ToolTip = _rules == LanguageRules.Qwen38 ? "手动选择向 百炼模型 发送实验性语言提示，实际识别以服务端为准" :
             _rules == LanguageRules.Doubao ? "自动识别适用于中英混合，其他语种请手动选择" : "源语言（接收音频）";
         _lastTarget = settings.TargetLanguage == "zhen" ? "zh" : settings.TargetLanguage;
         UpdateTargets(settings.SourceLanguage, settings.TargetLanguage);

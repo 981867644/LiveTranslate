@@ -50,9 +50,6 @@
                                 </Style.Triggers>
                             </Style>
                         </StackPanel.Style>
-                        <Button Style="{StaticResource FlatButton}" HorizontalAlignment="Right" Margin="0,0,0,6"
-                                Content="初始化豆包" Click="ResetProvider_Click"
-                                ToolTip="恢复本模型默认设置并清空凭据，点击保存后生效"/>
                         <TextBlock Text="豆包语音 API Key" Style="{StaticResource SectionLabel}"/>
                         <PasswordBox x:Name="DoubaoKeyBox" Style="{StaticResource DarkPasswordBox}" Height="36" Margin="0,4,0,12"/>
                         <TextBlock Text="服务地址（留空使用官方地址）" Style="{StaticResource SectionLabel}"/>
@@ -77,9 +74,6 @@
                                 </Style.Triggers>
                             </Style>
                         </StackPanel.Style>
-                        <Button Style="{StaticResource FlatButton}" HorizontalAlignment="Right" Margin="0,0,0,6"
-                                Content="初始化腾讯" Click="ResetProvider_Click"
-                                ToolTip="恢复本模型默认设置并清空凭据，点击保存后生效"/>
                         <TextBlock Text="腾讯 SDKAppID" Foreground="{StaticResource AccentBrush}"/>
                         <TextBox x:Name="TencentId" Style="{StaticResource DarkTextBox}" Height="34" Margin="0,4,0,10"/>
                         <TextBlock Text="腾讯 SDK 密钥" Foreground="{StaticResource AccentBrush}"/>
@@ -87,9 +81,6 @@
                         <TextBlock Text="腾讯云支持 15 种语言。中英文交替说话时可选择「中英混说」。" TextWrapping="Wrap" Foreground="{StaticResource AccentBrush}" Margin="0,0,0,14"/>
                     </StackPanel>
                     <StackPanel Style="{StaticResource BailianSettings}">
-                        <Button Style="{StaticResource FlatButton}" HorizontalAlignment="Right" Margin="0,0,0,6"
-                                Content="初始化百炼" Click="ResetProvider_Click"
-                                ToolTip="恢复本模型默认设置并清空凭据，点击保存后生效"/>
                         <TextBlock Text="阿里云百炼" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" Margin="0,0,0,12"/>
 
                         <TextBlock Text="API Key" Style="{StaticResource SectionLabel}"/>
@@ -131,14 +122,21 @@
                             </StackPanel>
                             <StackPanel Grid.Column="1" Margin="8,0,0,0">
                                 <TextBlock Text="模型" Style="{StaticResource SectionLabel}"/>
-                                <TextBlock Text="Qwen 3.8 LiveTranslate" VerticalAlignment="Center" Foreground="{StaticResource AccentBrush}"/>
+                                <TextBox x:Name="BailianModelBox" Style="{StaticResource DarkTextBox}" Height="34"
+                                         ToolTip="输入百炼实时翻译模型的完整名称"/>
                             </StackPanel>
                         </Grid>
 
                         <TextBlock Text="默认自动识别。手动选择源语言会发送实验性提示，模型可能仍自动判断语种。" Margin="0,6,0,0" TextWrapping="Wrap" Foreground="{StaticResource AccentBrush}"/>
                     </StackPanel>
 
-                    <TextBlock Text="翻译与识别" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" Margin="0,14,0,12"/>
+                    <Grid Margin="0,14,0,12">
+                        <TextBlock Text="翻译与识别" FontSize="12" FontWeight="SemiBold"
+                                   Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center"/>
+                        <Button Style="{StaticResource FlatButton}" HorizontalAlignment="Right"
+                                Content="恢复默认参数" Click="ResetTranslationOptions_Click"
+                                ToolTip="恢复当前服务的默认语言，百炼同时恢复 VAD 灵敏度和静音断句时长。保存后生效。"/>
+                    </Grid>
 
                     <Grid Margin="0,0,0,14">
                         <Grid.ColumnDefinitions>

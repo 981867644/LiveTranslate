@@ -206,7 +206,8 @@ public partial class MainWindow : Window
 
     private void ShowModelChip()
     {
-        ModelChip.Text = _settings.UseDoubao ? "豆包同传 2.0" : _settings.UseTencent ? "腾讯 TRTC" : "Qwen3.8";
+        ModelChip.Text = _settings.UseDoubao ? "豆包同传 2.0" : _settings.UseTencent ? "腾讯 TRTC" : _settings.BailianModel;
+        ModelChip.ToolTip = ModelChip.Text;
     }
 
     // ------------------------------------------------------------------ 界面交互
@@ -351,9 +352,9 @@ public partial class MainWindow : Window
     {
         if (_phase == SessionPhase.Idle)
         {
-            if (!_settings.UseDoubao && !_settings.UseTencent && string.IsNullOrWhiteSpace(_settings.ApiKey))
+            if (!_settings.UseDoubao && !_settings.UseTencent && (string.IsNullOrWhiteSpace(_settings.ApiKey) || string.IsNullOrWhiteSpace(_settings.BailianModel)))
             {
-                ShowBanner("请先设置阿里云百炼 API Key。", isError: true);
+                ShowBanner("请先填写阿里云百炼 API Key 和模型名称。", isError: true);
                 OpenSettings();
                 return;
             }
@@ -430,6 +431,7 @@ public partial class MainWindow : Window
         _settings.TencentKey = dialog.Edited.TencentKey;
         _settings.ApiKey = dialog.Edited.ApiKey;
         _settings.WorkspaceId = dialog.Edited.WorkspaceId;
+        _settings.BailianModel = dialog.Edited.BailianModel;
         _settings.BaseUrl = dialog.Edited.BaseUrl;
         _settings.Region = dialog.Edited.Region;
         _settings.SilenceDurationMs = dialog.Edited.SilenceDurationMs;
@@ -569,7 +571,7 @@ public partial class MainWindow : Window
             if (value.HasValue) lines.Add($"{label}：{value:N0}");
         }
         Add("\n输入 Token", usage.Input);
-        Add("　文本（系统提示词，不计费）", usage.InputText);
+        Add("　文本", usage.InputText);
         Add("　音频", usage.InputAudio);
         Add("　图片", usage.InputVideo);
         Add("\n输出 Token", usage.Output);

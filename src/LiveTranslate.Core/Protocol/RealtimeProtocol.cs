@@ -100,7 +100,7 @@ public static class RealtimeLanguages
 public sealed record RealtimeSessionOptions
 {
     /// <summary>目标语种代码，例如 "en"。</summary>
-    public string TargetLanguage { get; init; } = "en";
+    public string TargetLanguage { get; init; } = "zh";
 
     /// <summary>可选：指定源语种（实验性提示，留空则自动识别）。</summary>
     public string? SourceLanguage { get; init; }
@@ -120,7 +120,6 @@ public sealed record RealtimeSessionOptions
 
 public static class RealtimeProtocol
 {
-    public const string ModelId = "qwen3.8-livetranslate-flash-realtime";
     public const int InputSampleRate = 16000;
 
     /// <summary>每个上行音频分片对应的 PCM 字节数：1600 采样 × 2 字节 = 100 ms 音频。</summary>
@@ -219,11 +218,11 @@ public static class RealtimeProtocol
     /// <summary>
     /// 由用户填写的服务地址推导实时 WebSocket 地址，无法识别时返回 null。
     /// 支持三种写法：
-    /// 1) 完整实时地址：wss://host/api-ws/v1/realtime（统一使用 Qwen 3.8）；
+    /// 1) 完整实时地址：wss://host/api-ws/v1/realtime；
     /// 2) 仅域名：https://host 或 wss://host，自动补 /api-ws/v1/realtime；
     /// 3) OpenAI 兼容地址：https://host/compatible-mode/v1，只取域名再补实时路径。
     /// </summary>
-    public static Uri? TryBuildEndpointFromBaseUrl(string? baseUrl)
+    private static Uri? TryBuildEndpointFromBaseUrl(string? baseUrl, string model)
     {
         if (string.IsNullOrWhiteSpace(baseUrl))
         {
@@ -255,7 +254,7 @@ public static class RealtimeProtocol
 
         var parameters = builder.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries)
             .Where(p => !Uri.UnescapeDataString(p.Split('=')[0]).Equals("model", StringComparison.OrdinalIgnoreCase));
-        builder.Query = string.Join("&", parameters.Append("model=" + ModelId));
+        builder.Query = string.Join("&", parameters.Append("model=" + Uri.EscapeDataString(model)));
 
         return builder.Uri;
     }
@@ -264,9 +263,10 @@ public static class RealtimeProtocol
     /// 拼接 WebSocket 地址。优先使用用户填写的服务地址；否则未提供业务空间时使用百炼通用域名，
     /// 提供业务空间时使用专属域名。
     /// </summary>
-    public static Uri BuildEndpoint(string region, string? workspaceId, string? baseUrl = null)
+    public static Uri BuildEndpoint(string region, string? workspaceId, string? baseUrl, string model)
     {
-        var custom = TryBuildEndpointFromBaseUrl(baseUrl);
+        ArgumentException.ThrowIfNullOrWhiteSpace(model);
+        var custom = TryBuildEndpointFromBaseUrl(baseUrl, model);
         if (custom != null)
         {
             return custom;
@@ -286,6 +286,6 @@ public static class RealtimeProtocol
             host = isIntl ? $"{ws}.ap-southeast-1.maas.aliyuncs.com" : $"{ws}.cn-beijing.maas.aliyuncs.com";
         }
 
-        return new Uri($"wss://{host}{RealtimePath}?model={Uri.EscapeDataString(ModelId)}");
+        return new Uri($"wss://{host}{RealtimePath}?model={Uri.EscapeDataString(model)}");
     }
 }
