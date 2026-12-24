@@ -1,4 +1,4 @@
-﻿using System.Collections.ObjectModel;
+using System.Collections.ObjectModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -18,7 +18,6 @@ public partial class MainWindow : Window
     private readonly LanguagePicker _languages;
     private readonly CaptionStore _captions;
     private readonly TranslationSession _session;
-    private bool _showUsageOnStop;
     private readonly ObservableCollection<CaptionItemViewModel> _items = new();
     private readonly Dictionary<long, CaptionItemViewModel> _itemsById = new();
     private readonly DispatcherTimer _timer;
@@ -87,6 +86,7 @@ public partial class MainWindow : Window
             LoadDevices(PreferredDevice);
         };
         Loaded += (_, _) => OpenDesktop();
+        SourceInitialized += (_, _) => ListenForTabs();
         ApplySettingsToUi();
         _placementTimer.Tick += (_, _) => SavePlacement();
         LocationChanged += (_, _) => SchedulePlacementSave();
@@ -130,13 +130,33 @@ public partial class MainWindow : Window
     private void SetSource(AudioSourceKind kind)
     {
         _session.SelectedSourceKind = kind;
-        _settings.UseMicrophone = kind == AudioSourceKind.Microphone;
-        SystemSourceButton.IsChecked = !_settings.UseMicrophone;
-        MicSourceButton.IsChecked = _settings.UseMicrophone;
+        if (kind != AudioSourceKind.ChromeTab)
+            _settings.UseMicrophone = kind == AudioSourceKind.Microphone;
+        SystemSourceButton.IsChecked = kind == AudioSourceKind.SystemLoopback;
+        MicSourceButton.IsChecked = kind == AudioSourceKind.Microphone;
+        ChromeSourceButton.IsChecked = kind == AudioSourceKind.ChromeTab;
+        UpdateSourceControls();
+    }
+
+    private void UpdateSourceControls()
+    {
+        var chrome = _session.SelectedSourceKind == AudioSourceKind.ChromeTab;
+        var idle = _phase == SessionPhase.Idle;
+        // Chrome consent belongs to a single translation session.
+        ChromeSourceButton.IsEnabled = idle;
+        SystemSourceButton.IsEnabled = MicSourceButton.IsEnabled = idle || !chrome;
+        DeviceCombo.Visibility = RefreshDevicesButton.Visibility = chrome ? Visibility.Collapsed : Visibility.Visible;
+        ChromeHint.Visibility = chrome ? Visibility.Visible : Visibility.Collapsed;
+        ChromeHint.Text = !idle ? "正在使用 Chrome 标签页" : _session.PreparedTab switch
+        {
+            { IsReady: true } tab => "已选中 · " + tab.DisplayName,
+            _ => "在目标网页点击 LiveTranslate 扩展或按 Alt+Shift+L"
+        };
     }
 
     private void LoadDevices(string? preferredId)
     {
+        if (_session.SelectedSourceKind == AudioSourceKind.ChromeTab) return;
         _loadingDevices = true;
         try { PopulateDevices(preferredId); }
         finally { _loadingDevices = false; }
@@ -206,7 +226,7 @@ public partial class MainWindow : Window
     private void ShowModelChip()
     {
         ModelChip.Text = _settings.UseDoubao ? "豆包同传 2.0" : _settings.UseTrtc ? "腾讯 TRTC 2.0" : _settings.UseTencent ? "腾讯 TRTC" : _settings.BailianModel;
-        ModelChip.ToolTip = ModelChip.Text;
+        ModelChip.ToolTip = string.IsNullOrWhiteSpace(ModelChip.Text) ? null : ModelChip.Text;
     }
 
     // ------------------------------------------------------------------ 界面交互
@@ -291,6 +311,8 @@ public partial class MainWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        _tabListener.Cancel();
+        _session.ClearPreparedTab();
         SettingsStore.SaveFailed -= ReportSaveFailure;
         _timer.Stop();
         _tray.Visible = false;
@@ -304,13 +326,66 @@ public partial class MainWindow : Window
         base.OnClosed(e);
     }
 
+    private readonly CancellationTokenSource _tabListener = new();
+    private bool _resumeAfterSwitch;
+
+    private async void ListenForTabs()
+    {
+        try { await ChromeTabSource.ListenAsync(SelectTab, _tabListener.Token); }
+        catch (OperationCanceledException) when (_tabListener.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            ShowBanner($"无法监听 Chrome 扩展端口 49372：{ex.Message}", isError: true);
+        }
+    }
+
+    private async void SelectTab(ChromeTabSource tab)
+    {
+        if (_exiting) { tab.Dispose(); return; }
+        _session.ClearPreparedTab();
+        _session.PreparedTab = tab;
+        tab.CaptureStopped += ex => Dispatcher.InvokeAsync(() => EndSelection(tab, ex));
+        SetSource(AudioSourceKind.ChromeTab);
+        HideBanner();
+        UpdateStartButton();
+
+        _resumeAfterSwitch |= _session.Phase is SessionPhase.Running or SessionPhase.Connecting;
+        if (!_resumeAfterSwitch) return;
+        _session.Stop();
+        await _session.WaitForIdleAsync(Timeout.Infinite);
+        if (_exiting || _session.PreparedTab != tab) return;
+        _resumeAfterSwitch = false;
+        if (_session.Phase == SessionPhase.Idle && tab.IsReady)
+        {
+            _captions.FinalizeLive();
+            _session.Start();
+        }
+        UpdateStartButton();
+    }
+
     private void SourceButton_Click(object sender, RoutedEventArgs e)
     {
-        var kind = ReferenceEquals(sender, SystemSourceButton) ? AudioSourceKind.SystemLoopback : AudioSourceKind.Microphone;
+        var kind = ReferenceEquals(sender, ChromeSourceButton) ? AudioSourceKind.ChromeTab :
+            ReferenceEquals(sender, SystemSourceButton) ? AudioSourceKind.SystemLoopback : AudioSourceKind.Microphone;
         var changed = _session.SelectedSourceKind != kind;
         SetSource(kind);
+        if (kind != AudioSourceKind.ChromeTab)
+        {
+            _resumeAfterSwitch = false;
+            _session.ClearPreparedTab();
+        }
+        UpdateStartButton();
         if (!changed) return;
         LoadDevices(PreferredDevice);
+    }
+
+    private void EndSelection(ChromeTabSource tab, Exception error)
+    {
+        if (_session.PreparedTab != tab) return;
+        _resumeAfterSwitch = false;
+        _session.ClearPreparedTab();
+        UpdateStartButton();
+        if (!tab.ShareEnded) ShowBanner(error.Message, isError: true);
     }
 
     private void RefreshDevicesButton_Click(object sender, RoutedEventArgs e)
@@ -340,7 +415,7 @@ public partial class MainWindow : Window
                 return;
             }
 
-            if (DeviceCombo.SelectedItem is not AudioDeviceInfo)
+            if (_session.SelectedSourceKind != AudioSourceKind.ChromeTab && DeviceCombo.SelectedItem is not AudioDeviceInfo)
             {
                 ShowBanner("请先选择一个音频输入源。", isError: true);
                 return;
@@ -355,7 +430,6 @@ public partial class MainWindow : Window
         }
         else
         {
-            _showUsageOnStop = true;
             _session.Stop();
             await _session.WaitForIdleAsync(9000);
         }
@@ -365,10 +439,13 @@ public partial class MainWindow : Window
 
     private void UpdateStartButton()
     {
+        UpdateSourceControls();
         _languages.SetEnabled(_phase == SessionPhase.Idle);
         StartStopButton.IsEnabled = _phase is SessionPhase.Idle or SessionPhase.Running or SessionPhase.Connecting;
         if (_phase == SessionPhase.Idle)
         {
+            if (_session.SelectedSourceKind == AudioSourceKind.ChromeTab)
+                StartStopButton.IsEnabled = _session.PreparedTab?.IsReady == true;
             StartStopButton.Content = "开始翻译";
             StartStopButton.Style = (Style)FindResource("PrimaryButton");
         }
@@ -513,56 +590,7 @@ public partial class MainWindow : Window
             {
                 UpdateStartButton();
             }
-            if (_showUsageOnStop && status.Phase == SessionPhase.Idle && !_exiting)
-            {
-                _showUsageOnStop = false;
-                MessageBox.Show(this, FormatUsage(status), "本次翻译用量", MessageBoxButton.OK, MessageBoxImage.Information);
-            }
         });
-    }
-
-    private static string FormatUsage(TranslationStatus status)
-    {
-        if (status.UseDoubao)
-        {
-            var bill = status.DoubaoUsage;
-            var details = new List<string>
-            {
-                bill is { HasTokens: true } ? $"豆包同传分项合计 {bill.Total:#,0.###} Token" : "豆包同传未返回 Token 用量。"
-            };
-            if (bill?.InputAudio is decimal input) details.Add($"输入音频　{input:#,0.###} Token");
-            if (bill?.OutputText is decimal text) details.Add($"输出文本　{text:#,0.###} Token");
-            if (bill?.OutputAudio is decimal audio) details.Add($"输出音频　{audio:#,0.###} Token");
-            if (bill is { DurationMs: > 0 }) details.Add($"服务端上报音频时长　{bill.DurationMs / 1000m:0.###} 秒");
-            details.Add($"本机已发送音频约 {status.AudioSeconds} 秒。");
-            if (status.UsageMayBeIncomplete || status.Error != null) details.Add("本次统计可能不完整。");
-            details.Add("实际计费以火山引擎账单为准。");
-            return string.Join("\n", details);
-        }
-        if (status.UseTencent)
-        {
-            return $"腾讯云 TRTC 按时长计费，不提供 Token 统计。\n本机已发送音频约 {status.AudioSeconds} 秒。\n实际计费时长以腾讯云账单为准。";
-        }
-        if (status.Usage is not { } usage)
-        {
-            return "阿里云百炼未返回本次 Token 用量，无法确认消耗。";
-        }
-
-        var lines = new List<string> { $"阿里云百炼已上报 {usage.Total:N0} Token" };
-        void Add(string label, long? value)
-        {
-            if (value.HasValue) lines.Add($"{label}：{value:N0}");
-        }
-        Add("\n输入 Token", usage.Input);
-        Add("　文本", usage.InputText);
-        Add("　音频", usage.InputAudio);
-        Add("　图片", usage.InputVideo);
-        Add("\n输出 Token", usage.Output);
-        Add("　文本", usage.OutputText);
-        Add("　音频", usage.OutputAudio);
-        if (status.UsageMayBeIncomplete || status.Error != null)
-            lines.Add("\n统计可能不完整，实际用量以百炼账单为准。");
-        return string.Join("\n", lines);
     }
 
     private void OnCaptionsChanged(CaptionSnapshot snapshot)

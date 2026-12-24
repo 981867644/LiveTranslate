@@ -31,7 +31,7 @@ if "%errorlevel%"=="1" goto publish
 goto end
 
 :bundle
-echo Publishing self-contained Windows x64 EXE...
+echo Publishing self-contained Windows x64 EXE with embedded Chrome launcher...
 dotnet publish src\LiveTranslate.App -c Release -r win-x64 --self-contained true ^
     -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true ^
     -p:EnableCompressionInSingleFile=true -p:DebugType=None -p:DebugSymbols=false ^

@@ -10,6 +10,9 @@ public enum AudioSourceKind
 
     /// <summary>采集麦克风等输入设备。</summary>
     Microphone,
+
+    /// <summary>Chrome 原生共享选择器授权的单个标签页。</summary>
+    ChromeTab,
 }
 
 /// <summary>
@@ -89,6 +92,8 @@ public static class AudioDevices
     /// </summary>
     public static IAudioSource Open(AudioSourceKind kind, string? preferredDeviceId)
     {
+        if (kind == AudioSourceKind.ChromeTab) return new ChromeTabSource();
+
         using var enumerator = new MMDeviceEnumerator();
         var flow = kind == AudioSourceKind.SystemLoopback ? DataFlow.Render : DataFlow.Capture;
 
@@ -133,6 +138,7 @@ public static class AudioDevices
 
     public static string? ExtractEndpointId(string? persistentId, AudioSourceKind kind)
     {
+        if (kind == AudioSourceKind.ChromeTab) return null;
         var prefix = kind == AudioSourceKind.SystemLoopback ? RenderPrefix : CapturePrefix;
         if (string.IsNullOrEmpty(persistentId) || !persistentId.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
         {

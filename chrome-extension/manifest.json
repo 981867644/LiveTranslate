@@ -1,0 +1,33 @@
+{
+  "manifest_version": 3,
+  "name": "LiveTranslate 标签页音频",
+  "version": "1.1.3",
+  "icons": {
+    "32": "icon.png",
+    "48": "icon48.png",
+    "128": "icon128.png"
+  },
+  "minimum_chrome_version": "116",
+  "description": "点击工具栏图标启动或连接 LiveTranslate 并选择当前标签页，仅在本机 LiveTranslate 开始翻译后传送音频。点击其他标签页可切换，同页再次点击停止。",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqAEbTt5IRn58KwrDZZFSClHbg5GRMWtaW6WlH2qdzTZqHckf5tDXJF+zGbPFTmcIUD6QDwOso1gGupmMDSMvJ/Yro67D3tY51PZW/6pYI6p3YN0OZ0hdESp0s+Kxx5FXU9hKV69wShsbyMvxtjrC7Hc9Rkaf1u7EOHM1oUqzvk2Op4vGRxhl1cdRtnlPLptTC+A6A60XtTuV/JVCI//Xbtrzu8JXGNRhykEoCNDA8jMKsodlKEIves78rvad0PxAbms22E22rusG9FeGxeboh3pEE+wxDMflVz/S4IrXztEsuWQjfo4NnVCVz+BuUtVPyYD4K2zqTovYmBsLGie2cQIDAQAB",
+  "permissions": [
+    "tabCapture",
+    "offscreen",
+    "activeTab",
+    "nativeMessaging"
+  ],
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "action": {
+    "default_icon": "icon.png",
+    "default_title": "选择当前标签页的音频"
+  },
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Alt+Shift+L"
+      }
+    }
+  }
+}

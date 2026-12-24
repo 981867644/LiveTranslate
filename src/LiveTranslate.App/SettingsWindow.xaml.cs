@@ -11,6 +11,59 @@ public partial class SettingsWindow : Window
 {
     private readonly LanguagePicker _languages;
 
+    private CancellationTokenSource? _installCheck;
+    private ChromeInstallGuide? _guide;
+
+    protected override void OnClosed(EventArgs e)
+    {
+        _installCheck?.Cancel();
+        base.OnClosed(e);
+    }
+
+    private async void InstallChrome_Click(object sender, RoutedEventArgs e)
+    {
+        InstallHint.Visibility = Visibility.Visible;
+        _installCheck?.Cancel();
+        _guide?.Close();
+        using var check = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+        _installCheck = check;
+        try
+        {
+            var directory = ChromeExtension.Install();
+            InstallHint.Text = "正在打开 Chrome 扩展管理页…";
+            var installed = ChromeExtension.WaitForInstallAsync(check.Token);
+            var opened = false;
+            try
+            {
+                opened = await ChromeExtensionsPage.OpenAsync(check.Token);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                System.Diagnostics.Debug.WriteLine(ex.Message);
+            }
+            if (check.IsCancellationRequested) return;
+            InstallHint.Text = "请按置顶提示完成安装。扩展目录：" + directory;
+            _guide = new ChromeInstallGuide(directory, opened) { Owner = this };
+            _guide.Closed += (_, _) => _guide = null;
+            _guide.Show();
+            if (await installed && !check.IsCancellationRequested)
+            {
+                InstallHint.Text = "扩展已加载。在目标网页点击扩展图标即可连接。";
+                _guide?.ShowSuccess();
+            }
+        }
+        catch (OperationCanceledException) when (check.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            check.Cancel();
+            InstallHint.Text = "扩展准备失败：" + ex.Message;
+        }
+        finally
+        {
+            if (_installCheck == check) _installCheck = null;
+        }
+    }
+
     private void SettingsScroll_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
     {
         var form = (ScrollViewer)sender;

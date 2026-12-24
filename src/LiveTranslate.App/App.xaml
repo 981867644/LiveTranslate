@@ -35,6 +35,19 @@
                 <Setter Property="FontFamily" Value="Microsoft YaHei UI"/>
             </Style>
 
+            <Style TargetType="ToolTip">
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="ToolTip">
+                            <Border Background="#202B3B" BorderBrush="#526884" BorderThickness="1" CornerRadius="6" Padding="12,8">
+                                <TextBlock Text="{Binding Content, RelativeSource={RelativeSource TemplatedParent}}" Foreground="#F5F8FF" FontSize="13"
+                                           TextWrapping="Wrap" MaxWidth="340"/>
+                            </Border>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
             <Style x:Key="FlatButton" TargetType="Button">
                 <Setter Property="Foreground" Value="{StaticResource SubTextBrush}"/>
                 <Setter Property="Background" Value="#FF212A38"/>

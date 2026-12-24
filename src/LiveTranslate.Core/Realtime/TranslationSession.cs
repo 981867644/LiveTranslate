@@ -98,8 +98,18 @@ public sealed class TranslationSession : IAsyncDisposable
 
     public CaptionStore Captions => _captions;
 
-    /// <summary>界面选择的输入源类型（系统声音 / 麦克风）。开始前设置。</summary>
+    /// <summary>界面选择的输入源类型。开始前设置。</summary>
     public AudioSourceKind SelectedSourceKind { get; set; } = AudioSourceKind.SystemLoopback;
+
+    // The UI owns the selection until configuration validation succeeds.
+    internal ChromeTabSource? PreparedTab { get; set; }
+
+    internal void ClearPreparedTab()
+    {
+        var tab = PreparedTab;
+        PreparedTab = null;
+        tab?.Dispose();
+    }
 
     /// <summary>输入电平（0~1，线性 RMS），供界面定时读取。</summary>
     public double InputLevel => _meter.Current;
@@ -222,14 +232,27 @@ public sealed class TranslationSession : IAsyncDisposable
 
         while (_deviceChanges.Reader.TryRead(out _)) { }
         var sourceKind = SelectedSourceKind;
-        var preferredDevice = sourceKind == AudioSourceKind.SystemLoopback
-            ? _settings.LoopbackDeviceId
-            : _settings.MicrophoneDeviceId;
+        var preferredDevice = sourceKind switch
+        {
+            AudioSourceKind.SystemLoopback => _settings.LoopbackDeviceId,
+            AudioSourceKind.Microphone => _settings.MicrophoneDeviceId,
+            _ => null
+        };
 
         IAudioSource source;
         try
         {
-            source = AudioDevices.Open(sourceKind, preferredDevice);
+            if (sourceKind == AudioSourceKind.ChromeTab)
+            {
+                if (PreparedTab is not { IsReady: true } tab)
+                    throw new AudioDeviceUnavailableException("请先选择 Chrome 标签页并分享音频。");
+                source = tab;
+                PreparedTab = null;
+            }
+            else
+            {
+                source = AudioDevices.Open(sourceKind, preferredDevice);
+            }
         }
         catch (Exception ex)
         {
@@ -308,6 +331,7 @@ public sealed class TranslationSession : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        ClearPreparedTab();
         Stop();
         await WaitForIdleAsync(7000).ConfigureAwait(false);
         _chunkAvailable.Dispose();
@@ -319,7 +343,7 @@ public sealed class TranslationSession : IAsyncDisposable
     {
         var source = _source!;
         var resampler = _resampler!;
-        // 每次重连都会换一个采集实例：WASAPI 捕获停止后不能可靠地重新启动。
+        var chrome = source as ChromeTabSource;
         var captureFailed = new TaskCompletionSource<Exception>(TaskCreationOptions.RunContinuationsAsynchronously);
         long captureActive = 0;
 
@@ -344,7 +368,7 @@ public sealed class TranslationSession : IAsyncDisposable
 
         void OnCaptureStopped(Exception ex)
         {
-            if (Volatile.Read(ref captureActive) != 0)
+            if (chrome != null || Volatile.Read(ref captureActive) != 0)
             {
                 captureFailed.TrySetResult(ex);
             }
@@ -362,6 +386,10 @@ public sealed class TranslationSession : IAsyncDisposable
             while (true)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                if (chrome != null && captureFailed.Task.IsCompletedSuccessfully)
+                    throw await captureFailed.Task.ConfigureAwait(false);
+                if (chrome is { IsReady: false })
+                    throw new AudioDeviceUnavailableException("Chrome 共享已结束，请重新选择标签页。");
 
                 // 1) 建立连接并完成会话配置
                 client = createClient();
@@ -451,7 +479,7 @@ public sealed class TranslationSession : IAsyncDisposable
                     var changed = _deviceChanges.Reader.WaitToReadAsync(changeWait.Token).AsTask();
                     completed = await Task.WhenAny(stopRequested.Task, disconnected.Task, changed, captureFailed.Task).ConfigureAwait(false);
                     // 拔出设备时，WASAPI 可能先于 Windows 默认设备通知报错。
-                    if (completed == captureFailed.Task)
+                    if (completed == captureFailed.Task && chrome == null)
                         await Task.WhenAny(changed, stopRequested.Task, disconnected.Task, Task.Delay(1500)).ConfigureAwait(false);
 
                     if (stopRequested.Task.IsCompleted || disconnected.Task.IsCompleted)
@@ -515,7 +543,11 @@ public sealed class TranslationSession : IAsyncDisposable
                     break;
                 }
 
-                try { source.Stop(); } catch (Exception) { }
+                // Keep the same Chrome share alive across provider reconnects.
+                if (chrome == null || completed == captureFailed.Task)
+                {
+                    try { source.Stop(); } catch (Exception) { }
+                }
                 await StopSenderAsync(senderTask, sendCts).ConfigureAwait(false);
                 senderTask = null;
 
@@ -531,7 +563,11 @@ public sealed class TranslationSession : IAsyncDisposable
                     await client.CloseGracefullyAsync().ConfigureAwait(false);
                     client = null;
 
-                    FinishRun("音频采集中断", "音频设备已停止工作（设备被拔出或音频服务变化）：" + captureError.Message);
+                    if (chrome?.ShareEnded == true)
+                        FinishRun("Chrome 已停止共享", null);
+                    else
+                        FinishRun("音频采集中断", chrome != null ? captureError.Message :
+                            "音频设备已停止工作（设备被拔出或音频服务变化）：" + captureError.Message);
                     return;
                 }
 
@@ -604,6 +640,13 @@ public sealed class TranslationSession : IAsyncDisposable
                 await client.CloseGracefullyAsync().ConfigureAwait(false);
             }
             FinishRun("已停止", null);
+        }
+        catch (AudioDeviceUnavailableException ex)
+        {
+            if (chrome?.ShareEnded == true)
+                FinishRun("Chrome 已停止共享", null);
+            else
+                FinishRun("音频采集中断", ex.Message);
         }
         catch (Exception ex)
         {

@@ -19,6 +19,8 @@
   <ItemGroup>
     <Resource Include="app.ico" />
     <EmbeddedResource Include="Trtc/*.js" />
+    <EmbeddedResource Include="../../chrome-extension/*.js;../../chrome-extension/*.json;../../chrome-extension/*.html;../../chrome-extension/*.png"
+                      LogicalName="ChromeExtension.%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>
@@ -34,5 +36,13 @@
                       '%(ReferenceCopyLocalPaths.Filename)' == 'Microsoft.Web.WebView2.WinForms' or
                       '%(ReferenceCopyLocalPaths.Filename)' == 'Microsoft.Web.WebView2.Wpf')" />
     </ItemGroup>
+  </Target>
+  <ItemGroup>
+    <EmbeddedResource Include="$(IntermediateOutputPath)ChromeLauncher.exe" LogicalName="ChromeLauncher.exe" />
+  </ItemGroup>
+  <Target Name="BuildChromeLauncher" BeforeTargets="PrepareForBuild"
+          Inputs="..\ChromeHost\Launcher.cs" Outputs="$(IntermediateOutputPath)ChromeLauncher.exe">
+    <MakeDir Directories="$(IntermediateOutputPath)" />
+    <Exec Command="&quot;$(WINDIR)\Microsoft.NET\Framework64\v4.0.30319\csc.exe&quot; /nologo /optimize+ /target:exe /out:&quot;$(IntermediateOutputPath)ChromeLauncher.exe&quot; &quot;..\ChromeHost\Launcher.cs&quot;" />
   </Target>
 </Project>

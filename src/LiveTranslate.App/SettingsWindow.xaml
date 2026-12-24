@@ -7,18 +7,6 @@
         FontFamily="Microsoft YaHei UI">
     <Window.Resources>
         <sys:Double x:Key="SliderValue">0.6</sys:Double>
-        <Style x:Key="TrtcTip" TargetType="ToolTip">
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="ToolTip">
-                        <Border Background="#202B3B" BorderBrush="#526884" BorderThickness="1" CornerRadius="6" Padding="12,8">
-                            <TextBlock Text="{TemplateBinding Content}" Foreground="#F5F8FF" FontSize="13"
-                                       TextWrapping="Wrap" MaxWidth="300"/>
-                        </Border>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
         <Style x:Key="TrtcHelp" TargetType="Button">
             <Setter Property="ToolTipService.InitialShowDelay" Value="0"/>
             <Setter Property="ToolTipService.ShowDuration" Value="30000"/>
@@ -74,7 +62,10 @@
                 <TextBlock Text="设置" FontSize="14" FontWeight="SemiBold" Margin="20,0,0,0" VerticalAlignment="Center"/>
             </Grid>
 
-            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="20,16"
+            <DockPanel Grid.Row="1">
+            <TextBlock x:Name="InstallHint" DockPanel.Dock="Top" Visibility="Collapsed" Margin="20,12,20,0"
+                       TextWrapping="Wrap" Foreground="{StaticResource AccentBrush}"/>
+            <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="20,16"
                           PreviewMouseWheel="SettingsScroll_PreviewMouseWheel">
                 <StackPanel>
                     <TextBlock Text="语音服务" Foreground="{StaticResource AccentBrush}"/>
@@ -142,7 +133,7 @@
                             <Button Style="{StaticResource TrtcHelp}" AutomationProperties.Name="获取 TRTC SDKAppID"
                                     Tag="https://console.cloud.tencent.com/trtc/app">
                                 <Button.ToolTip>
-                                    <ToolTip Style="{StaticResource TrtcTip}" Content="在实时音视频控制台的应用管理中复制数字 SDKAppID。&#10;点击打开腾讯云控制台。"/>
+                                    <ToolTip Content="在实时音视频控制台的应用管理中复制数字 SDKAppID。&#10;点击打开腾讯云控制台。"/>
                                 </Button.ToolTip>
                             </Button>
                         </Grid>
@@ -152,7 +143,7 @@
                             <Button Style="{StaticResource TrtcHelp}" AutomationProperties.Name="获取 TRTC SDK 密钥"
                                     Tag="https://console.cloud.tencent.com/trtc/app">
                                 <Button.ToolTip>
-                                    <ToolTip Style="{StaticResource TrtcTip}" Content="打开同一 TRTC 应用的基本信息，查看并复制 SDK 密钥。&#10;点击打开腾讯云控制台。"/>
+                                    <ToolTip Content="打开同一 TRTC 应用的基本信息，查看并复制 SDK 密钥。&#10;点击打开腾讯云控制台。"/>
                                 </Button.ToolTip>
                             </Button>
                         </Grid>
@@ -162,7 +153,7 @@
                             <Button Style="{StaticResource TrtcHelp}" AutomationProperties.Name="获取 云 API SecretId"
                                     Tag="https://console.cloud.tencent.com/cam/user">
                                 <Button.ToolTip>
-                                    <ToolTip Style="{StaticResource TrtcTip}" Content="在访问管理中选择有创建和停止转录任务权限的子用户，打开 API 密钥，复制 SecretId。&#10;点击打开腾讯云控制台。"/>
+                                    <ToolTip Content="在访问管理中选择有创建和停止转录任务权限的子用户，打开 API 密钥，复制 SecretId。&#10;点击打开腾讯云控制台。"/>
                                 </Button.ToolTip>
                             </Button>
                         </Grid>
@@ -172,7 +163,7 @@
                             <Button Style="{StaticResource TrtcHelp}" AutomationProperties.Name="获取 云 API SecretKey"
                                     Tag="https://console.cloud.tencent.com/cam/user">
                                 <Button.ToolTip>
-                                    <ToolTip Style="{StaticResource TrtcTip}" Content="在同一子用户的 API 密钥页新建密钥时，保存对应的 SecretKey。&#10;点击打开腾讯云控制台。"/>
+                                    <ToolTip Content="在同一子用户的 API 密钥页新建密钥时，保存对应的 SecretKey。&#10;点击打开腾讯云控制台。"/>
                                 </Button.ToolTip>
                             </Button>
                         </Grid>
@@ -282,12 +273,17 @@
                                Foreground="{StaticResource MutedBrush}" FontSize="10" Margin="0,16,0,0" TextWrapping="Wrap"/>
                 </StackPanel>
             </ScrollViewer>
+            </DockPanel>
 
             <Border Grid.Row="2" Background="#FF141923" BorderBrush="#FF242E3D" BorderThickness="0,1,0,0" Padding="20,0">
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                <Grid VerticalAlignment="Center">
+                <Button Content="安装 Chrome 扩展" ToolTip="安装或更新扩展，并允许扩展启动本机 LiveTranslate" HorizontalAlignment="Left" Style="{StaticResource FlatButton}"
+                        Click="InstallChrome_Click"/>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                     <Button Content="取消" Style="{StaticResource FlatButton}" Width="74" Click="Cancel_Click"/>
                     <Button Content="保存" Style="{StaticResource PrimaryButton}" Width="88" Margin="8,0,0,0" Click="Save_Click"/>
                 </StackPanel>
+                </Grid>
             </Border>
         </Grid>
     </Border>
