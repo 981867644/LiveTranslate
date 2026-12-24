@@ -15,7 +15,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="LiveTranslate.Tests" />
-    <InternalsVisibleTo Include="LiveTranslate.App" />
+    <InternalsVisibleTo Include="LiveTranslate" />
   </ItemGroup>
 
 </Project>

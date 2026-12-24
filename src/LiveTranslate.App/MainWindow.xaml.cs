@@ -60,7 +60,7 @@ public partial class MainWindow : Window
             UpdateFontScale();
         });
         _captions = new CaptionStore();
-        _session = new TranslationSession(_settings, _captions);
+        _session = new TranslationSession(_settings, _captions, options => new TrtcClient(options, Dispatcher));
         SetSource(_settings.UseMicrophone ? AudioSourceKind.Microphone : AudioSourceKind.SystemLoopback);
 
         CaptionList.DataContext = _items;
@@ -206,7 +206,7 @@ public partial class MainWindow : Window
 
     private void ShowModelChip()
     {
-        ModelChip.Text = _settings.UseDoubao ? "豆包同传 2.0" : _settings.UseTencent ? "腾讯 TRTC" : _settings.BailianModel;
+        ModelChip.Text = _settings.UseDoubao ? "豆包同传 2.0" : _settings.UseTrtc ? "腾讯 TRTC 2.0" : _settings.UseTencent ? "腾讯 TRTC" : _settings.BailianModel;
         ModelChip.ToolTip = ModelChip.Text;
     }
 
@@ -352,7 +352,7 @@ public partial class MainWindow : Window
     {
         if (_phase == SessionPhase.Idle)
         {
-            if (!_settings.UseDoubao && !_settings.UseTencent && (string.IsNullOrWhiteSpace(_settings.ApiKey) || string.IsNullOrWhiteSpace(_settings.BailianModel)))
+            if (!_settings.UseDoubao && !_settings.UseTencent && !_settings.UseTrtc && (string.IsNullOrWhiteSpace(_settings.ApiKey) || string.IsNullOrWhiteSpace(_settings.BailianModel)))
             {
                 ShowBanner("请先填写阿里云百炼 API Key 和模型名称。", isError: true);
                 OpenSettings();
@@ -426,6 +426,11 @@ public partial class MainWindow : Window
         _settings.DoubaoGlossary = dialog.Edited.DoubaoGlossary;
         _settings.UseDoubao = dialog.Edited.UseDoubao;
         _settings.DoubaoKey = dialog.Edited.DoubaoKey;
+        _settings.UseTrtc = dialog.Edited.UseTrtc;
+        _settings.TrtcAppId = dialog.Edited.TrtcAppId;
+        _settings.TrtcSdkKey = dialog.Edited.TrtcSdkKey;
+        _settings.TrtcSecretId = dialog.Edited.TrtcSecretId;
+        _settings.TrtcSecretKey = dialog.Edited.TrtcSecretKey;
         _settings.UseTencent = dialog.Edited.UseTencent;
         _settings.TencentAppId = dialog.Edited.TencentAppId;
         _settings.TencentKey = dialog.Edited.TencentKey;

@@ -18,6 +18,11 @@ public sealed class AppSettings
     public bool UseDoubao { get; set; }
     public string? DoubaoKey { get; set; }
     public bool UseTencent { get; set; }
+    public bool UseTrtc { get; set; }
+    public string? TrtcAppId { get; set; }
+    public string? TrtcSdkKey { get; set; }
+    public string? TrtcSecretId { get; set; }
+    public string? TrtcSecretKey { get; set; }
     public string TencentAppId { get; set; } = string.Empty;
     public string? TencentKey { get; set; }
 
@@ -147,7 +152,7 @@ public sealed class AppSettings
 
     private void RememberLanguages()
     {
-        var current = UseDoubao ? "doubao" : UseTencent ? "tencent" : "bailian";
+        var current = UseDoubao ? "doubao" : UseTrtc ? "trtc2" : UseTencent ? "tencent" : "bailian";
         ProviderLanguages[current] = new(SourceLanguage, TargetLanguage);
     }
 
@@ -156,7 +161,8 @@ public sealed class AppSettings
         RememberLanguages();
         UseDoubao = index == 2;
         UseTencent = index == 1;
-        var next = UseDoubao ? "doubao" : UseTencent ? "tencent" : "bailian";
+        UseTrtc = index == 3;
+        var next = UseDoubao ? "doubao" : UseTrtc ? "trtc2" : UseTencent ? "tencent" : "bailian";
         if (ProviderLanguages.TryGetValue(next, out var languages))
         {
             SourceLanguage = languages.Source;
@@ -165,7 +171,7 @@ public sealed class AppSettings
         else
         {
             var defaults = new AppSettings();
-            SourceLanguage = defaults.SourceLanguage;
+            SourceLanguage = UseTrtc ? "en" : defaults.SourceLanguage;
             TargetLanguage = defaults.TargetLanguage;
         }
         LanguageRules.For(this).Normalize(this);
@@ -228,6 +234,10 @@ public static class SettingsStore
                         ? SecretProtector.Unprotect(settings.TencentAppId) : string.Empty;
                     settings.DoubaoKey = SecretProtector.Unprotect(settings.DoubaoKey);
                     settings.TencentKey = SecretProtector.Unprotect(settings.TencentKey);
+                    settings.TrtcAppId = SecretProtector.Unprotect(settings.TrtcAppId);
+                    settings.TrtcSdkKey = SecretProtector.Unprotect(settings.TrtcSdkKey);
+                    settings.TrtcSecretId = SecretProtector.Unprotect(settings.TrtcSecretId);
+                    settings.TrtcSecretKey = SecretProtector.Unprotect(settings.TrtcSecretKey);
                     settings.ApiKey = SecretProtector.Unprotect(settings.ApiKey);
                     settings.WorkspaceId = SecretProtector.Unprotect(settings.WorkspaceId);
                     settings.BaseUrl = SecretProtector.Unprotect(settings.BaseUrl);
@@ -266,6 +276,10 @@ public static class SettingsStore
             persisted.TencentAppId = SecretProtector.Protect(settings.TencentAppId);
             persisted.DoubaoKey = SecretProtector.Protect(settings.DoubaoKey);
             persisted.TencentKey = SecretProtector.Protect(settings.TencentKey);
+            persisted.TrtcAppId = SecretProtector.Protect(settings.TrtcAppId);
+            persisted.TrtcSdkKey = SecretProtector.Protect(settings.TrtcSdkKey);
+            persisted.TrtcSecretId = SecretProtector.Protect(settings.TrtcSecretId);
+            persisted.TrtcSecretKey = SecretProtector.Protect(settings.TrtcSecretKey);
             persisted.ApiKey = SecretProtector.Protect(settings.ApiKey);
             persisted.WorkspaceId = SecretProtector.Protect(settings.WorkspaceId);
             persisted.BaseUrl = SecretProtector.Protect(settings.BaseUrl);

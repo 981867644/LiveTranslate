@@ -36,13 +36,14 @@ public sealed class LanguageRules
     private static readonly LanguageOption[] TencentLanguages =
         "zh en es pt fr de ru ar ja ko vi ms id it th".Split(' ')
             .Select(code => RealtimeLanguages.All.Single(l => l.Code == code)).ToArray();
+    public static readonly LanguageRules Trtc = new(TencentLanguages, TencentLanguages);
     public static readonly LanguageRules Tencent = new(
         [Auto, new("zh_en", "中英混说"), .. TencentLanguages], TencentLanguages);
     public static readonly LanguageRules Doubao = new(
         [new("auto", "自动识别（中英）"), Mutual, .. DoubaoLanguages, .. Dialects], DoubaoLanguages);
 
     public static LanguageRules For(AppSettings settings) =>
-        settings.UseDoubao ? Doubao : settings.UseTencent ? Tencent : Qwen38;
+        settings.UseDoubao ? Doubao : settings.UseTrtc ? Trtc : settings.UseTencent ? Tencent : Qwen38;
 
     public IReadOnlyList<LanguageOption> Sources { get; }
     private readonly IReadOnlyList<LanguageOption> _targets;
@@ -55,6 +56,7 @@ public sealed class LanguageRules
 
     public IReadOnlyList<LanguageOption> Targets(string source)
     {
+        if (this == Trtc) return _targets.Where(l => l.Code != source).ToArray();
         if (this != Doubao || source is "zh" or "en") return _targets;
         if (source == "zhen") return [Mutual];
         return [DoubaoLanguages[0], DoubaoLanguages[1]];
@@ -73,7 +75,7 @@ public sealed class LanguageRules
         } : code?.Trim();
         var source = Migrate(settings.SourceLanguage);
         var target = Migrate(settings.TargetLanguage);
-        settings.SourceLanguage = Sources.FirstOrDefault(l => l.Code == source)?.Code ?? "auto";
+        settings.SourceLanguage = Sources.FirstOrDefault(l => l.Code == source)?.Code ?? (this == Trtc ? "en" : "auto");
         var targets = Targets(settings.SourceLanguage);
         settings.TargetLanguage = targets.FirstOrDefault(l => l.Code == target)?.Code
             ?? targets[0].Code;

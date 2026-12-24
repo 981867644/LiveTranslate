@@ -28,25 +28,29 @@ public static class TencentProtocol
     public static byte[] Start(TencentOptions options, string voiceId)
     {
         if (options.ValidationError is { } error) throw new ArgumentException(error);
-        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        const int expiry = 600;
-        var content = $"TLS.identifier:{voiceId}\nTLS.sdkappid:{options.AppId}\nTLS.time:{now}\nTLS.expire:{expiry}\n";
-        var mac = HMACSHA256.HashData(Encoding.UTF8.GetBytes(options.SecretKey), Encoding.UTF8.GetBytes(content));
-        var payload = new Dictionary<string, object>
-        {
-            ["TLS.ver"] = "2.0", ["TLS.identifier"] = voiceId, ["TLS.sdkappid"] = uint.Parse(options.AppId),
-            ["TLS.time"] = now, ["TLS.expire"] = expiry, ["TLS.sig"] = Convert.ToBase64String(mac)
-        };
-        using var bytes = new MemoryStream();
-        using (var zip = new ZLibStream(bytes, CompressionLevel.Optimal, true))
-            JsonSerializer.Serialize(zip, payload);
-        var sig = Convert.ToBase64String(bytes.ToArray()).Replace('+', '*').Replace('/', '-').Replace('=', '_');
+        var sig = Sign(options.AppId, options.SecretKey, voiceId, 600);
         return JsonSerializer.SerializeToUtf8Bytes(new
         {
             type = "start",
             auth = new { sdkappid = options.AppId, usersig = sig },
             @params = new { voice_format = 1, source = options.Source, target = options.Target, delivery_mode = 0, enable_tts = 0 }
         });
+    }
+
+    internal static string Sign(string appId, string key, string voiceId, int expiry)
+    {
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var content = $"TLS.identifier:{voiceId}\nTLS.sdkappid:{appId}\nTLS.time:{now}\nTLS.expire:{expiry}\n";
+        var mac = HMACSHA256.HashData(Encoding.UTF8.GetBytes(key), Encoding.UTF8.GetBytes(content));
+        var payload = new Dictionary<string, object>
+        {
+            ["TLS.ver"] = "2.0", ["TLS.identifier"] = voiceId, ["TLS.sdkappid"] = uint.Parse(appId),
+            ["TLS.time"] = now, ["TLS.expire"] = expiry, ["TLS.sig"] = Convert.ToBase64String(mac)
+        };
+        using var bytes = new MemoryStream();
+        using (var zip = new ZLibStream(bytes, CompressionLevel.Optimal, true))
+            JsonSerializer.Serialize(zip, payload);
+        return Convert.ToBase64String(bytes.ToArray()).Replace('+', '*').Replace('/', '-').Replace('=', '_');
     }
 
     // 返回 true 表示已收到 final:1。

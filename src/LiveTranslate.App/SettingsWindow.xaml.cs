@@ -1,6 +1,7 @@
 ﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 using LiveTranslate.Core;
 using LiveTranslate.Core.Protocol;
 
@@ -9,6 +10,32 @@ namespace LiveTranslate.App;
 public partial class SettingsWindow : Window
 {
     private readonly LanguagePicker _languages;
+
+    private void SettingsScroll_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        var form = (ScrollViewer)sender;
+        if (form.ScrollableHeight <= 0 || e.Delta == 0) return;
+
+        // Let multiline editors scroll until they reach the edge in this direction.
+        var current = e.OriginalSource as Visual;
+        while (current != null && current != form)
+        {
+            if (current is ComboBox { IsDropDownOpen: true }) return;
+            if (current is ScrollViewer inner &&
+                (e.Delta > 0 ? inner.VerticalOffset > 0 : inner.VerticalOffset < inner.ScrollableHeight))
+                return;
+
+            current = VisualTreeHelper.GetParent(current) as Visual;
+        }
+
+        // Popup content has a separate visual tree.
+        if (current != form) return;
+        e.Handled = true;
+        form.RaiseEvent(new MouseWheelEventArgs(e.MouseDevice, e.Timestamp, e.Delta)
+        {
+            RoutedEvent = Mouse.MouseWheelEvent
+        });
+    }
 
     public SettingsWindow(AppSettings settings)
     {
@@ -26,12 +53,16 @@ public partial class SettingsWindow : Window
             }
             if (bounds.Maximized) WindowState = WindowState.Maximized;
         }
-        ProviderCombo.SelectedIndex = settings.UseDoubao ? 2 : settings.UseTencent ? 1 : 0;
+        ProviderCombo.SelectedIndex = settings.UseDoubao ? 2 : settings.UseTrtc ? 3 : settings.UseTencent ? 1 : 0;
         DoubaoUrlBox.Text = settings.DoubaoUrl ?? "";
         DoubaoUrlBox.ToolTip = AppSettings.DefaultDoubaoUrl;
         DoubaoResourceBox.Text = settings.DoubaoResourceId ?? "";
         DoubaoHotwordsBox.Text = settings.DoubaoHotwords ?? "";
         DoubaoGlossaryBox.Text = settings.DoubaoGlossary ?? "";
+        TrtcAppIdBox.Text = settings.TrtcAppId ?? "";
+        TrtcSdkKeyBox.Password = settings.TrtcSdkKey ?? "";
+        TrtcSecretIdBox.Password = settings.TrtcSecretId ?? "";
+        TrtcSecretKeyBox.Password = settings.TrtcSecretKey ?? "";
         TencentId.Text = settings.TencentAppId;
         DoubaoKeyBox.Password = settings.DoubaoKey ?? "";
         TencentKeyBox.Password = settings.TencentKey ?? "";
@@ -109,7 +140,7 @@ public partial class SettingsWindow : Window
     {
         var defaults = new AppSettings();
         defaults.SwitchProvider(ProviderCombo.SelectedIndex);
-        if (!defaults.UseDoubao && !defaults.UseTencent)
+        if (!defaults.UseDoubao && !defaults.UseTencent && !defaults.UseTrtc)
         {
             SensitivitySlider.Value = defaults.VadSensitivity;
             SilenceCombo.SelectedItem = defaults.SilenceDurationMs;
@@ -122,6 +153,13 @@ public partial class SettingsWindow : Window
     {
         DialogResult = false;
         Close();
+    }
+
+    private void OpenTrtcHelp(object sender, RoutedEventArgs e)
+    {
+        var url = (string)((Button)sender).Tag;
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true }); }
+        catch (System.ComponentModel.Win32Exception) { MessageBox.Show(this, url, "请在浏览器打开"); }
     }
 
     private void Save_Click(object sender, RoutedEventArgs e)
@@ -140,6 +178,10 @@ public partial class SettingsWindow : Window
                 return;
             }
         }
+        Edited.TrtcAppId = TrtcAppIdBox.Text.Trim();
+        Edited.TrtcSdkKey = TrtcSdkKeyBox.Password.Trim();
+        Edited.TrtcSecretId = TrtcSecretIdBox.Password.Trim();
+        Edited.TrtcSecretKey = TrtcSecretKeyBox.Password.Trim();
         Edited.TencentAppId = TencentId.Text.Trim();
         Edited.TencentKey = TencentKeyBox.Password.Trim();
         Edited.ApiKey = ReadApiKey().Trim();

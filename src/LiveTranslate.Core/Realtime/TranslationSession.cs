@@ -74,8 +74,11 @@ public sealed class TranslationSession : IAsyncDisposable
     private int _runId;
     private long _audioFramesDelivered;
 
-    public TranslationSession(AppSettings settings, CaptionStore captions)
+    private readonly Func<TrtcOptions, IRealtimeClient>? _trtcFactory;
+
+    public TranslationSession(AppSettings settings, CaptionStore captions, Func<TrtcOptions, IRealtimeClient>? trtcFactory = null)
     {
+        _trtcFactory = trtcFactory;
         _settings = settings;
         _captions = captions;
     }
@@ -110,7 +113,7 @@ public sealed class TranslationSession : IAsyncDisposable
             _message,
             _error,
             _phase == SessionPhase.Running,
-            _connectedModel ?? (_settings.UseDoubao ? "豆包同传 2.0" : _settings.UseTencent ? "腾讯 TRTC" : _settings.BailianModel),
+            _connectedModel ?? (_settings.UseDoubao ? "豆包同传 2.0" : _settings.UseTrtc ? "腾讯 TRTC 2.0" : _settings.UseTencent ? "腾讯 TRTC" : _settings.BailianModel),
             (int)(Interlocked.Read(ref _sentBytes) / (RealtimeProtocol.InputSampleRate * 2)),
             _doubaoUsage is { } bill ? (long)bill.Total : usage?.Total ?? 0,
             _startedAtTicks == 0 ? null : new DateTime(Interlocked.Read(ref _startedAtTicks)))
@@ -131,7 +134,7 @@ public sealed class TranslationSession : IAsyncDisposable
         }
 
         var apiKey = _settings.ApiKey?.Trim();
-        if (!_settings.UseDoubao && !_settings.UseTencent && string.IsNullOrEmpty(apiKey))
+        if (!_settings.UseDoubao && !_settings.UseTencent && !_settings.UseTrtc && string.IsNullOrEmpty(apiKey))
         {
             SetStatus(SessionPhase.Idle, "未配置 API Key", "请先在设置中填写阿里云百炼 API Key。");
             return;
@@ -182,6 +185,16 @@ public sealed class TranslationSession : IAsyncDisposable
             }
             createClient = () => new DoubaoRealtimeClient(key, sourceCode, options.TargetLanguage, config);
         }
+        else if (_settings.UseTrtc)
+        {
+            var config = TrtcOptions.From(_settings);
+            if (_trtcFactory == null || config.ValidationError != null)
+            {
+                SetStatus(SessionPhase.Idle, "腾讯 TRTC 2.0 配置错误", config.ValidationError ?? "未加载 TRTC 组件");
+                return;
+            }
+            createClient = () => _trtcFactory(config);
+        }
         else if (_settings.UseTencent)
         {
             var config = new TencentOptions(_settings.TencentAppId, _settings.TencentKey ?? "",
@@ -225,7 +238,7 @@ public sealed class TranslationSession : IAsyncDisposable
             _usage = null;
             _usageMayBeIncomplete = false;
             _useDoubao = _settings.UseDoubao;
-            _useTencent = _settings.UseTencent;
+            _useTencent = _settings.UseTencent || _settings.UseTrtc;
             Interlocked.Exchange(ref _audioFramesDelivered, 0);
             _reconnectAttempts = 0;
             _connectedModel = null;
@@ -240,7 +253,7 @@ public sealed class TranslationSession : IAsyncDisposable
             _runTask = Task.Run(() => RunAsync(runId, createClient, token), CancellationToken.None);
         }
 
-        SessionLog.Write($"START run={runId} source={sourceKind} model={(_settings.UseDoubao ? "豆包同传 2.0" : _settings.UseTencent ? "TRTC" : _settings.BailianModel)} target={options.TargetLanguage}");
+        SessionLog.Write($"START run={runId} source={sourceKind} model={(_settings.UseDoubao ? "豆包同传 2.0" : _settings.UseTrtc ? "腾讯 TRTC 2.0" : _settings.UseTencent ? "TRTC" : _settings.BailianModel)} target={options.TargetLanguage}");
         RaiseStatus();
     }
 
