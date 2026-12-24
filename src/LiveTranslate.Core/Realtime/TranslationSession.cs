@@ -1,3 +1,4 @@
+using System.Threading.Channels;
 ﻿using System.Diagnostics;
 using LiveTranslate.Core.Audio;
 using LiveTranslate.Core.Captions;
@@ -51,6 +52,18 @@ public sealed class TranslationSession : IAsyncDisposable
     private readonly AutoResetEvent _chunkAvailable = new(false);
 
     private int _queuedBytes;
+    private readonly Channel<AudioDeviceInfo> _deviceChanges = Channel.CreateBounded<AudioDeviceInfo>(
+        new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropOldest });
+    private string? _selectedId;
+
+    public void SelectDevice(AudioDeviceInfo device)
+    {
+        if (_selectedId == device.DeviceId) return;
+        _selectedId = device.DeviceId;
+        if (_phase is SessionPhase.Connecting or SessionPhase.Running)
+            _deviceChanges.Writer.TryWrite(device);
+    }
+
     private IAudioSource? _source;
     private PcmResampler? _resampler;
 
@@ -207,6 +220,7 @@ public sealed class TranslationSession : IAsyncDisposable
             createClient = () => new TencentRealtimeClient(config);
         }
 
+        while (_deviceChanges.Reader.TryRead(out _)) { }
         var sourceKind = SelectedSourceKind;
         var preferredDevice = sourceKind == AudioSourceKind.SystemLoopback
             ? _settings.LoopbackDeviceId
@@ -430,7 +444,47 @@ public sealed class TranslationSession : IAsyncDisposable
                     disconnected.TrySetResult(new ConnectionClosedInfo(client.State, null, null, false, "连接已关闭"));
                 }
 
-                var completed = await Task.WhenAny(stopRequested.Task, captureFailed.Task, disconnected.Task).ConfigureAwait(false);
+                Task completed;
+                using var changeWait = new CancellationTokenSource();
+                while (true)
+                {
+                    var changed = _deviceChanges.Reader.WaitToReadAsync(changeWait.Token).AsTask();
+                    completed = await Task.WhenAny(stopRequested.Task, disconnected.Task, changed, captureFailed.Task).ConfigureAwait(false);
+                    // 拔出设备时，WASAPI 可能先于 Windows 默认设备通知报错。
+                    if (completed == captureFailed.Task)
+                        await Task.WhenAny(changed, stopRequested.Task, disconnected.Task, Task.Delay(1500)).ConfigureAwait(false);
+
+                    if (stopRequested.Task.IsCompleted || disconnected.Task.IsCompleted)
+                    {
+                        completed = stopRequested.Task.IsCompleted ? stopRequested.Task : disconnected.Task;
+                        break;
+                    }
+                    if (!_deviceChanges.Reader.TryRead(out var device)) break;
+
+                    Volatile.Write(ref captureActive, 0);
+                    source.DataAvailable -= OnData;
+                    source.CaptureStopped -= OnCaptureStopped;
+                    source.Stop();
+                    captureFailed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                    try
+                    {
+                        var oldSource = source;
+                        source = AudioDevices.Open(device.Kind, device.DeviceId);
+                        oldSource.Dispose();
+                        resampler = new PcmResampler(source.Format);
+                        source.DataAvailable += OnData;
+                        source.CaptureStopped += OnCaptureStopped;
+                        Volatile.Write(ref captureActive, 1);
+                        source.Start();
+                    }
+                    catch (Exception ex)
+                    {
+                        captureFailed.TrySetResult(ex);
+                        completed = captureFailed.Task;
+                        break;
+                    }
+                }
+                changeWait.Cancel();
                 client.Closed -= OnClosed;
                 Volatile.Write(ref captureActive, 0);
 

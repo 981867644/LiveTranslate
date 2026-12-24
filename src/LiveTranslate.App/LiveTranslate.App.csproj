@@ -26,4 +26,13 @@
     <PackageReference Include="TencentCloudSDK.Trtc" Version="3.0.1555" />
   </ItemGroup>
 
+  <Target Name="ExcludeWebView2Documentation" AfterTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <ReferenceCopyLocalPaths Remove="@(ReferenceCopyLocalPaths)"
+          Condition="'%(ReferenceCopyLocalPaths.Extension)' == '.xml' and
+                     ('%(ReferenceCopyLocalPaths.Filename)' == 'Microsoft.Web.WebView2.Core' or
+                      '%(ReferenceCopyLocalPaths.Filename)' == 'Microsoft.Web.WebView2.WinForms' or
+                      '%(ReferenceCopyLocalPaths.Filename)' == 'Microsoft.Web.WebView2.Wpf')" />
+    </ItemGroup>
+  </Target>
 </Project>

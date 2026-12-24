@@ -278,10 +278,6 @@
                                  VerticalScrollBarVisibility="Auto" TextWrapping="Wrap" ToolTip="例如：阿里云=Alibaba Cloud"/>
                     </StackPanel>
 
-                    <TextBlock Text="界面" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" Margin="0,16,0,12"/>
-                    <CheckBox x:Name="AlwaysOnTopCheck" Content="主窗口置顶"
-                              Foreground="{StaticResource SubTextBrush}" FontSize="11"/>
-
                     <TextBlock Text="以纯文本模式请求实时翻译；不请求译音，界面仅显示原文与译文。"
                                Foreground="{StaticResource MutedBrush}" FontSize="10" Margin="0,16,0,0" TextWrapping="Wrap"/>
                 </StackPanel>

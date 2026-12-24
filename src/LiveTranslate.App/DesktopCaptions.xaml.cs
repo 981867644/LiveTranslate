@@ -19,12 +19,6 @@ public partial class DesktopCaptions : Window
         InitializeComponent();
         Width = Math.Min(1080, area.Width * .86);
         Left = area.Left + (area.Width - Width) / 2;
-        if (settings.DesktopLeft is double x && settings.DesktopBottom is double y
-            && WindowPlacement.Visible(x, y - 90, Width))
-        {
-            Left = x;
-            _bottom = y;
-        }
         Top = _bottom - 90;
         UpdateTransparency();
         UpdateColors();
@@ -90,9 +84,6 @@ public partial class DesktopCaptions : Window
         if (e.LeftButton != MouseButtonState.Pressed) return;
         DragMove();
         _bottom = Top + ActualHeight;
-        _settings.DesktopLeft = Left;
-        _settings.DesktopBottom = _bottom;
-        SettingsStore.Save(_settings);
     }
 
     private void Bar_SizeChanged(object sender, SizeChangedEventArgs e)

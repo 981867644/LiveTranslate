@@ -48,8 +48,10 @@ public sealed class AppSettings
     public string SourceLanguage { get; set; } = "auto";
 
     /// <summary>系统声音 / 麦克风两种输入源各自的偏好设备。</summary>
+    [JsonIgnore]
     public string? LoopbackDeviceId { get; set; }
 
+    [JsonIgnore]
     public string? MicrophoneDeviceId { get; set; }
 
     /// <summary>true = 仅文本输出（节省流量与费用），false = 文本 + 译音。</summary>
@@ -69,16 +71,12 @@ public sealed class AppSettings
 
     public double? WindowTop { get; set; }
 
+    [JsonIgnore]
     public bool UseMicrophone { get; set; }
-    public bool AutoFollow { get; set; } = true;
-    public bool DesktopVisible { get; set; }
-    public double? DesktopLeft { get; set; }
-    public double? DesktopBottom { get; set; }
     public bool MainMaximized { get; set; }
     public sealed record DialogBounds(double Left, double Top, double Width, double Height, bool Maximized);
     public DialogBounds? SettingsWindowBounds { get; set; }
 
-    public bool AlwaysOnTop { get; set; }
     public bool HideDesktopSource { get; set; }
     public int DesktopBackgroundTransparency { get; set; } = 9;
     public const int DefaultSourceRgb = 0xC1CDDF;
@@ -246,8 +244,6 @@ public static class SettingsStore
                     settings.DoubaoGlossary = SecretProtector.Unprotect(settings.DoubaoGlossary);
                     settings.DoubaoHotwords = SecretProtector.Unprotect(settings.DoubaoHotwords);
                     settings.HotwordsText = SecretProtector.Unprotect(settings.HotwordsText);
-                    settings.LoopbackDeviceId = SecretProtector.Unprotect(settings.LoopbackDeviceId);
-                    settings.MicrophoneDeviceId = SecretProtector.Unprotect(settings.MicrophoneDeviceId);
                     settings.Normalize();
                     return settings;
                 }
@@ -288,8 +284,6 @@ public static class SettingsStore
             persisted.DoubaoGlossary = SecretProtector.Protect(settings.DoubaoGlossary);
             persisted.DoubaoHotwords = SecretProtector.Protect(settings.DoubaoHotwords);
             persisted.HotwordsText = SecretProtector.Protect(settings.HotwordsText);
-            persisted.LoopbackDeviceId = SecretProtector.Protect(settings.LoopbackDeviceId);
-            persisted.MicrophoneDeviceId = SecretProtector.Protect(settings.MicrophoneDeviceId);
             Directory.CreateDirectory(SettingsDirectory);
             var json = JsonSerializer.Serialize(persisted, JsonOptions);
 

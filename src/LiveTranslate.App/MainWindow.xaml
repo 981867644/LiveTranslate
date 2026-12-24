@@ -45,8 +45,6 @@
                 <StackPanel Grid.Column="2" Orientation="Horizontal" Margin="0,0,8,0" VerticalAlignment="Center">
                     <Button x:Name="DesktopButton" Style="{StaticResource IconButton}" Content="桌面字幕"
                             Width="68" FontSize="12" Click="DesktopButton_Click" ToolTip="打开或关闭桌面字幕条"/>
-                    <ToggleButton x:Name="TopMostButton" Style="{StaticResource SegmentedToggle}" Content="置顶" Padding="0" Height="30"
-                            FontSize="11" Width="40" Click="TopMostButton_Click"/>
                     <Button x:Name="SettingsButton" Style="{StaticResource IconButton}" Content="⚙" ToolTip="设置"
                             Click="SettingsButton_Click"/>
                 </StackPanel>

@@ -18,7 +18,7 @@ public enum AudioSourceKind
 /// </summary>
 public sealed record AudioDeviceInfo(AudioSourceKind Kind, string DeviceId, string DisplayName, bool IsDefault)
 {
-    /// <summary>保存到配置里的稳定标识（不含易变的默认标记）。</summary>
+    /// <summary>设备的稳定标识（不含易变的默认标记）。</summary>
     public string PersistentId => DeviceId;
 
     public override string ToString() => DisplayName;

@@ -29,6 +29,8 @@ public partial class MainWindow : Window
     private readonly System.Windows.Forms.NotifyIcon _tray;
     private readonly DispatcherTimer _placementTimer = new() { Interval = TimeSpan.FromMilliseconds(400) };
     private bool _exiting;
+    private AudioDeviceMonitor? _deviceMonitor;
+    private readonly DispatcherTimer _deviceTimer = new() { Interval = TimeSpan.FromMilliseconds(300) };
     private bool _loadingDevices;
     private bool _resettingStyle;
     private DesktopCaptions? _desktop;
@@ -42,12 +44,6 @@ public partial class MainWindow : Window
 
         _settings = SettingsStore.Load();
         SettingsStore.SaveFailed += ReportSaveFailure;
-        AutoFollowCheck.IsChecked = _settings.AutoFollow;
-        AutoFollowCheck.Click += (_, _) =>
-        {
-            _settings.AutoFollow = AutoFollowCheck.IsChecked == true;
-            SettingsStore.Save(_settings);
-        };
         UpdateCaptionColors();
         ConfigureSlider(TransparencySlider, _settings.DesktopBackgroundTransparency, value =>
         {
@@ -76,11 +72,21 @@ public partial class MainWindow : Window
         {
             if (_loadingDevices || DeviceCombo.SelectedItem is not AudioDeviceInfo info) return;
             SetSource(info.Kind);
-            RememberSelectedDevice();
-            SettingsStore.Save(_settings);
+            SelectDevice(info);
         };
         LoadDevices(PreferredDevice);
-        if (_settings.DesktopVisible) Loaded += (_, _) => OpenDesktop();
+        _deviceMonitor = new AudioDeviceMonitor(() => Dispatcher.InvokeAsync(() =>
+        {
+            if (_deviceMonitor == null) return;
+            _deviceTimer.Stop();
+            _deviceTimer.Start();
+        }));
+        _deviceTimer.Tick += (_, _) =>
+        {
+            _deviceTimer.Stop();
+            LoadDevices(PreferredDevice);
+        };
+        Loaded += (_, _) => OpenDesktop();
         ApplySettingsToUi();
         _placementTimer.Tick += (_, _) => SavePlacement();
         LocationChanged += (_, _) => SchedulePlacementSave();
@@ -154,8 +160,10 @@ public partial class MainWindow : Window
         DeviceCombo.SelectedItem = selected;
         if (selected == null)
             ShowBanner("当前输入源没有可用设备，请切换输入源或刷新设备。", isError: true);
-        else if (string.IsNullOrEmpty(preferredId))
-            RememberSelectedDevice();
+        else if (selected.DeviceId == preferredId)
+            _session.SelectDevice(selected);
+        else
+            SelectDevice(selected);
     }
 
     private void ConfigureSlider(System.Windows.Controls.Slider slider, double initial, Action<double> update)
@@ -172,17 +180,8 @@ public partial class MainWindow : Window
         };
     }
 
-    private void ApplyTopmost()
-    {
-        Topmost = _settings.AlwaysOnTop;
-        TopMostButton.IsChecked = Topmost;
-        TopMostButton.Content = Topmost ? "已置顶" : "置顶";
-        TopMostButton.ToolTip = Topmost ? "取消主窗口置顶" : "主窗口置顶";
-    }
-
     private void ApplySettingsToUi()
     {
-        ApplyTopmost();
         UpdateFontScale();
         if (_settings.WindowLeft is { } left && _settings.WindowTop is { } top
             && WindowPlacement.Visible(left, top, _settings.WindowWidth))
@@ -274,8 +273,6 @@ public partial class MainWindow : Window
         }
 
         OpenDesktop();
-        _settings.DesktopVisible = true;
-        SettingsStore.Save(_settings);
     }
 
     private void OpenDesktop()
@@ -285,11 +282,6 @@ public partial class MainWindow : Window
         _desktop.Closed += (_, _) =>
         {
             _desktop = null;
-            if (!_exiting)
-            {
-                _settings.DesktopVisible = false;
-                SettingsStore.Save(_settings);
-            }
             DesktopButton.ClearValue(ForegroundProperty);
         };
         _desktop.RenderSnapshot(_captions.GetSnapshot());
@@ -306,14 +298,10 @@ public partial class MainWindow : Window
         _tray.Icon?.Dispose();
         _tray.Dispose();
         _desktop?.Close();
+        _deviceMonitor?.Dispose();
+        _deviceMonitor = null;
+        _deviceTimer.Stop();
         base.OnClosed(e);
-    }
-
-    private void TopMostButton_Click(object sender, RoutedEventArgs e)
-    {
-        _settings.AlwaysOnTop = TopMostButton.IsChecked == true;
-        ApplyTopmost();
-        SettingsStore.Save(_settings);
     }
 
     private void SourceButton_Click(object sender, RoutedEventArgs e)
@@ -323,7 +311,6 @@ public partial class MainWindow : Window
         SetSource(kind);
         if (!changed) return;
         LoadDevices(PreferredDevice);
-        SettingsStore.Save(_settings);
     }
 
     private void RefreshDevicesButton_Click(object sender, RoutedEventArgs e)
@@ -331,21 +318,15 @@ public partial class MainWindow : Window
         LoadDevices(PreferredDevice);
     }
 
-    private void RememberSelectedDevice()
+    private void SelectDevice(AudioDeviceInfo info)
     {
-        if (DeviceCombo.SelectedItem is not AudioDeviceInfo info)
-        {
-            return;
-        }
-
+        var id = info.IsDefault ? null : info.DeviceId;
         if (info.Kind == AudioSourceKind.SystemLoopback)
-        {
-            _settings.LoopbackDeviceId = info.PersistentId;
-        }
+            _settings.LoopbackDeviceId = id;
         else
-        {
-            _settings.MicrophoneDeviceId = info.PersistentId;
-        }
+            _settings.MicrophoneDeviceId = id;
+
+        _session.SelectDevice(info);
     }
 
     private async void StartStopButton_Click(object sender, RoutedEventArgs e)
@@ -365,7 +346,6 @@ public partial class MainWindow : Window
                 return;
             }
 
-            RememberSelectedDevice();
             _languages.Read(_settings);
             SettingsStore.Save(_settings);
 
@@ -444,10 +424,8 @@ public partial class MainWindow : Window
         _settings.HotwordsText = dialog.Edited.HotwordsText;
         _settings.SourceLanguage = dialog.Edited.SourceLanguage;
         _settings.TargetLanguage = dialog.Edited.TargetLanguage;
-        _settings.AlwaysOnTop = dialog.Edited.AlwaysOnTop;
 
         var saved = SettingsStore.Save(_settings);
-        ApplyTopmost();
         _languages.Load(_settings);
         ShowModelChip();
         UpdateStartButton();

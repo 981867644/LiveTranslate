@@ -74,7 +74,6 @@ public partial class SettingsWindow : Window
         BaseUrlBox.Text = settings.BaseUrl ?? string.Empty;
         HotwordsBox.Text = settings.HotwordsText ?? string.Empty;
         SensitivitySlider.Value = settings.VadSensitivity;
-        AlwaysOnTopCheck.IsChecked = settings.AlwaysOnTop;
 
         foreach (var item in RegionCombo.Items.OfType<ComboBoxItem>())
         {
@@ -193,7 +192,6 @@ public partial class SettingsWindow : Window
         Edited.SilenceDurationMs = SilenceCombo.SelectedItem is int silence ? silence : 800;
         Edited.VadSensitivity = Math.Round(SensitivitySlider.Value, 2);
         Edited.HotwordsText = HotwordsBox.Text;
-        Edited.AlwaysOnTop = AlwaysOnTopCheck.IsChecked == true;
         Edited.Normalize();
 
         DialogResult = true;
