@@ -18,6 +18,7 @@ public partial class MainWindow : Window
     private readonly LanguagePicker _languages;
     private readonly CaptionStore _captions;
     private readonly TranslationSession _session;
+    private readonly AudioPreview _preview = new();
     private readonly ObservableCollection<CaptionItemViewModel> _items = new();
     private readonly Dictionary<long, CaptionItemViewModel> _itemsById = new();
     private readonly DispatcherTimer _timer;
@@ -142,9 +143,8 @@ public partial class MainWindow : Window
     {
         var chrome = _session.SelectedSourceKind == AudioSourceKind.ChromeTab;
         var idle = _phase == SessionPhase.Idle;
-        // Chrome consent belongs to a single translation session.
-        ChromeSourceButton.IsEnabled = idle;
-        SystemSourceButton.IsEnabled = MicSourceButton.IsEnabled = idle || !chrome;
+        ChromeSourceButton.IsEnabled = SystemSourceButton.IsEnabled =
+            MicSourceButton.IsEnabled = _phase != SessionPhase.Stopping;
         DeviceCombo.Visibility = RefreshDevicesButton.Visibility = chrome ? Visibility.Collapsed : Visibility.Visible;
         ChromeHint.Visibility = chrome ? Visibility.Visible : Visibility.Collapsed;
         ChromeHint.Text = !idle ? "正在使用 Chrome 标签页" : _session.PreparedTab switch
@@ -156,6 +156,7 @@ public partial class MainWindow : Window
 
     private void LoadDevices(string? preferredId)
     {
+        _preview.Dispose();
         if (_session.SelectedSourceKind == AudioSourceKind.ChromeTab) return;
         _loadingDevices = true;
         try { PopulateDevices(preferredId); }
@@ -315,6 +316,7 @@ public partial class MainWindow : Window
         _session.ClearPreparedTab();
         SettingsStore.SaveFailed -= ReportSaveFailure;
         _timer.Stop();
+        _preview.Dispose();
         _tray.Visible = false;
         _tray.ContextMenuStrip?.Dispose();
         _tray.Icon?.Dispose();
@@ -327,7 +329,6 @@ public partial class MainWindow : Window
     }
 
     private readonly CancellationTokenSource _tabListener = new();
-    private bool _resumeAfterSwitch;
 
     private async void ListenForTabs()
     {
@@ -339,27 +340,17 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void SelectTab(ChromeTabSource tab)
+    private void SelectTab(ChromeTabSource tab)
     {
         if (_exiting) { tab.Dispose(); return; }
         _session.ClearPreparedTab();
-        _session.PreparedTab = tab;
-        tab.CaptureStopped += ex => Dispatcher.InvokeAsync(() => EndSelection(tab, ex));
+        if (!_session.TrySwitchTab(tab))
+        {
+            _session.PreparedTab = tab;
+            tab.CaptureStopped += ex => Dispatcher.InvokeAsync(() => EndSelection(tab, ex));
+        }
         SetSource(AudioSourceKind.ChromeTab);
         HideBanner();
-        UpdateStartButton();
-
-        _resumeAfterSwitch |= _session.Phase is SessionPhase.Running or SessionPhase.Connecting;
-        if (!_resumeAfterSwitch) return;
-        _session.Stop();
-        await _session.WaitForIdleAsync(Timeout.Infinite);
-        if (_exiting || _session.PreparedTab != tab) return;
-        _resumeAfterSwitch = false;
-        if (_session.Phase == SessionPhase.Idle && tab.IsReady)
-        {
-            _captions.FinalizeLive();
-            _session.Start();
-        }
         UpdateStartButton();
     }
 
@@ -367,22 +358,33 @@ public partial class MainWindow : Window
     {
         var kind = ReferenceEquals(sender, ChromeSourceButton) ? AudioSourceKind.ChromeTab :
             ReferenceEquals(sender, SystemSourceButton) ? AudioSourceKind.SystemLoopback : AudioSourceKind.Microphone;
-        var changed = _session.SelectedSourceKind != kind;
+        var previous = _session.SelectedSourceKind;
+        var changed = previous != kind;
+        if (kind == AudioSourceKind.ChromeTab && _phase != SessionPhase.Idle)
+        {
+            ChromeSourceButton.IsChecked = !changed;
+            ShowBanner("请在目标网页点击 LiveTranslate 扩展或按 Alt+Shift+L，选定后自动切换。", isError: false);
+            return;
+        }
         SetSource(kind);
         if (kind != AudioSourceKind.ChromeTab)
         {
-            _resumeAfterSwitch = false;
             _session.ClearPreparedTab();
         }
         UpdateStartButton();
         if (!changed) return;
         LoadDevices(PreferredDevice);
+        if (_phase != SessionPhase.Idle && DeviceCombo.SelectedItem == null)
+        {
+            SetSource(previous);
+            LoadDevices(PreferredDevice);
+            ShowBanner("目标设备不可用，仍使用原音源。", isError: true);
+        }
     }
 
     private void EndSelection(ChromeTabSource tab, Exception error)
     {
         if (_session.PreparedTab != tab) return;
-        _resumeAfterSwitch = false;
         _session.ClearPreparedTab();
         UpdateStartButton();
         if (!tab.ShareEnded) ShowBanner(error.Message, isError: true);
@@ -426,6 +428,7 @@ public partial class MainWindow : Window
 
             HideBanner();
             _captions.FinalizeLive();
+            _preview.Dispose();
             _session.Start();
         }
         else
@@ -636,10 +639,21 @@ public partial class MainWindow : Window
 
     private void OnTimerTick(object? sender, EventArgs e)
     {
-        var level = Math.Clamp(_session.InputLevel * 110, 0, 1);
-        LevelFill.Width = 72 * level;
-
         var status = _session.GetStatus();
+        var idle = status.Phase == SessionPhase.Idle;
+        var visible = IsVisible && WindowState != WindowState.Minimized && !_exiting;
+        var tab = _session.SelectedSourceKind == AudioSourceKind.ChromeTab;
+        double level;
+        if (idle && visible && !tab && DeviceCombo.SelectedItem is AudioDeviceInfo device)
+            level = _preview.Read(device);
+        else
+        {
+            _preview.Dispose();
+            level = idle ? _session.PreparedTab?.PreviewLevel ?? 0 : _session.InputLevel;
+        }
+        LevelFill.Background = idle || status.Phase == SessionPhase.Stopping
+            ? Brushes.DimGray : (Brush)Resources["LevelGradient"];
+        LevelFill.Width = 72 * Math.Clamp(level * 110, 0, 1);
         if (status.AudioSeconds != _lastAudioSeconds)
         {
             _lastAudioSeconds = status.AudioSeconds;

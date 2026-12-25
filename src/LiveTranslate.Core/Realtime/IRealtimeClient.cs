@@ -16,6 +16,7 @@ public interface IRealtimeClient : IAsyncDisposable
     Task SendAudioAsync(byte[] pcm, int length, CancellationToken token);
     Task<bool> FinishAsync(CancellationToken token);
     Task CloseGracefullyAsync();
+    Task CloseWithoutFinishAsync() => CloseGracefullyAsync();
 }
 
 // 保持原百炼客户端独立，无需改变其公共接口。
@@ -50,6 +51,8 @@ internal sealed class BailianAdapter(RealtimeClientOptions options) : IRealtimeC
     public Task ConnectAsync(CancellationToken token) => _inner.ConnectAsync(token);
     public Task SendAudioAsync(byte[] pcm, int length, CancellationToken token) => _inner.SendAudioAsync(pcm, length, token);
     public Task<bool> FinishAsync(CancellationToken token) => _inner.FinishAsync(token);
+    // 百炼的正常关闭会自动发送 session.finish 并等待确认。
+    public Task CloseWithoutFinishAsync() => _inner.AbortAsync();
     public Task CloseGracefullyAsync() => _inner.CloseGracefullyAsync();
     public ValueTask DisposeAsync() => _inner.DisposeAsync();
 }

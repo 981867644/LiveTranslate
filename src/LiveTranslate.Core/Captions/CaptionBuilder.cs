@@ -1,4 +1,4 @@
-﻿using System.Text;
+using System.Text;
 using LiveTranslate.Core.Protocol;
 
 namespace LiveTranslate.Core.Captions;
@@ -34,10 +34,20 @@ public sealed class CaptionEntry
     public int? SpeakerId { get; set; }
 
     public DateTime CreatedAt { get; set; } = DateTime.Now;
+    public long? SourceFinalTick { get; private set; }
+    public long? TranslationFinalTick { get; private set; }
 
-    public bool SourceFinal { get; set; }
+    public bool SourceFinal
+    {
+        get => SourceFinalTick.HasValue;
+        set => SourceFinalTick = value ? SourceFinalTick ?? Environment.TickCount64 : null;
+    }
 
-    public bool TranslationFinal { get; set; }
+    public bool TranslationFinal
+    {
+        get => TranslationFinalTick.HasValue;
+        set => TranslationFinalTick = value ? TranslationFinalTick ?? Environment.TickCount64 : null;
+    }
 
     public bool IsSourceEmpty => SourceText.Length == 0 && SourcePending.Length == 0;
 }
@@ -57,11 +67,16 @@ public sealed record CaptionLine(
     DateTime CreatedAt)
 {
     public string FullSource => SourceText + SourcePending;
+    public long? SourceFinalTick { get; init; }
+    public long? TranslationFinalTick { get; init; }
 
     public bool IsSourceEmpty => SourceText.Length == 0 && SourcePending.Length == 0;
 }
 
-public sealed record CaptionSnapshot(IReadOnlyList<CaptionLine> Entries, bool HasLive);
+public sealed record CaptionSnapshot(IReadOnlyList<CaptionLine> Entries, bool HasLive)
+{
+    public long SessionStartSequence { get; init; }
+}
 
 /// <summary>
 /// 把服务端零散的增量事件聚合为按语音段落排列的字幕列表。
@@ -74,6 +89,7 @@ public sealed class CaptionStore
 
     private CaptionEntry? _live;
     private long _nextSequence = 1;
+    private long _sessionStartSequence = 1;
 
     public CaptionStore(int maxEntries = 500)
     {
@@ -106,9 +122,23 @@ public sealed class CaptionStore
                 entry.SourceFinal,
                 entry.TranslationFinal,
                 ReferenceEquals(entry, _live),
-                entry.CreatedAt));
+                entry.CreatedAt)
+            {
+                SourceFinalTick = entry.SourceFinalTick,
+                TranslationFinalTick = entry.TranslationFinalTick
+            });
         }
-        return new CaptionSnapshot(lines, _live != null);
+        return new CaptionSnapshot(lines, _live != null) { SessionStartSequence = _sessionStartSequence };
+    }
+
+    // 保留主窗口历史，同时标记桌面字幕可以回看的起点。
+    internal void BeginSession()
+    {
+        lock (_gate)
+        {
+            _sessionStartSequence = _nextSequence;
+        }
+        RaiseChanged();
     }
 
     public void Reset()
@@ -117,7 +147,7 @@ public sealed class CaptionStore
         {
             _entries.Clear();
             _live = null;
-            _nextSequence = 1;
+            _sessionStartSequence = _nextSequence = 1;
         }
         RaiseChanged();
     }

@@ -15,6 +15,8 @@ internal sealed class ChromeTabSource : IAudioSource
     private readonly TaskCompletionSource _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource _sendAudio = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private volatile bool _ended;
+    private volatile int _previewLevel;
+    internal double PreviewLevel => _previewLevel / 32768.0;
     private Task? _worker;
 
     public string DisplayName { get; private set; } = "Chrome 标签页";
@@ -84,18 +86,25 @@ internal sealed class ChromeTabSource : IAudioSource
 
             // Watch for cancellation/closure while the user is still configuring the session.
             timeout.CancelAfter(Timeout.InfiniteTimeSpan);
+            await socket.SendAsync("meter"u8.ToArray(), WebSocketMessageType.Text, true, _stop.Token).ConfigureAwait(false);
             _ready.TrySetResult();
             var first = socket.ReceiveAsync(packet.AsMemory(), CancellationToken.None).AsTask();
-            if (await Task.WhenAny(first, _sendAudio.Task).ConfigureAwait(false) == first)
+            while (!_sendAudio.Task.IsCompleted && await Task.WhenAny(first, _sendAudio.Task).ConfigureAwait(false) == first)
             {
-                CheckClosed(await first.ConfigureAwait(false));
-                throw new AudioDeviceUnavailableException("Chrome 在开始翻译前发送了意外数据。");
+                var preview = await first.ConfigureAwait(false);
+                CheckClosed(preview);
+                if (!ReadLevel(preview, packet))
+                    throw new AudioDeviceUnavailableException("Chrome 在开始翻译前发送了意外数据。");
+                first = socket.ReceiveAsync(packet.AsMemory(), CancellationToken.None).AsTask();
             }
             timeout.CancelAfter(TimeSpan.FromSeconds(15));
             await socket.SendAsync("start"u8.ToArray(), WebSocketMessageType.Text, true, timeout.Token).ConfigureAwait(false);
             // pcm.js batches 640 mono PCM16 samples per WebSocket message.
             var offset = 0;
             var part = await first.ConfigureAwait(false);
+            // 开始指令发出时，最后的电平消息可能仍在传输中。
+            while (ReadLevel(part, packet))
+                part = await socket.ReceiveAsync(packet.AsMemory(), CancellationToken.None).ConfigureAwait(false);
             while (true)
             {
                 CheckClosed(part);
@@ -127,6 +136,15 @@ internal sealed class ChromeTabSource : IAudioSource
                 $"无法采集 Chrome 标签页：{ex.Message}", ex);
             if (!_ready.TrySetException(error)) CaptureStopped?.Invoke(error);
         }
+    }
+
+    private bool ReadLevel(ValueWebSocketReceiveResult part, byte[] packet)
+    {
+        var data = packet.AsSpan(0, part.Count);
+        if (part.MessageType != WebSocketMessageType.Text || !part.EndOfMessage ||
+            !data.StartsWith("level:"u8) || !int.TryParse(data[6..], out var level)) return false;
+        _previewLevel = Math.Clamp(level, 0, 32768);
+        return true;
     }
 
     private void CheckClosed(ValueWebSocketReceiveResult part)

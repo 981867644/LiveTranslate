@@ -5,6 +5,7 @@ const status = (badge, title) => chrome.runtime.sendMessage({target: 'worker', b
 function stop(session) {
   if (session.closed) return;
   session.closed = true;
+  clearInterval(session.meter);
   session.socket.close();
   session.stream?.getTracks().forEach(track => track.stop());
   session.playback?.close();
@@ -35,7 +36,8 @@ async function capture({id, title, tabId}) {
 
     // tabCapture suppresses the tab's normal output. Restore it at the native sample rate.
     const playback = session.playback = new AudioContext();
-    playback.createMediaStreamSource(stream).connect(playback.destination);
+    const source = playback.createMediaStreamSource(stream);
+    source.connect(playback.destination);
     await playback.resume();
     if (session.closed) throw Error("客户端连接已结束。");
     const encoder = session.encoder = new AudioContext({sampleRate: 16000});
@@ -49,7 +51,23 @@ async function capture({id, title, tabId}) {
     };
     node.onprocessorerror = () => stop(session);
     socket.onmessage = ({data}) => {
-      if (data !== 'start' || current !== session || session.started) return;
+      if (current !== session || session.started) return;
+      if (data === 'meter' && !session.meter) {
+        const analyser = session.analyser = playback.createAnalyser();
+        source.connect(analyser);
+        const samples = new Float32Array(analyser.fftSize);
+        session.meter = setInterval(() => {
+          if (socket.readyState !== WebSocket.OPEN || socket.bufferedAmount) return;
+          analyser.getFloatTimeDomainData(samples);
+          let sum = 0;
+          for (const sample of samples) sum += sample * sample;
+          socket.send('level:' + Math.round(Math.sqrt(sum / samples.length) * 32768));
+        }, 100);
+        return;
+      }
+      if (data !== 'start') return;
+      clearInterval(session.meter);
+      if (session.analyser) source.disconnect(session.analyser);
       session.started = true;
       encoder.createMediaStreamSource(stream).connect(node).connect(encoder.destination);
       status('ON', '正在翻译，点击停止共享');

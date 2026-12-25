@@ -34,7 +34,7 @@ public sealed record TranslationStatus(
 
 /// <summary>
 /// 协调音频采集与实时翻译连接：建连、按 100 ms 节拍发送定长音频分片、断线自动重连（指数退避，最多 2 次）、
-/// 停止时发送 session.finish 并等待尾包结果。
+/// 主动停止时直接断开，不等待尾包结果。
 /// API Key 只保存在内存中的客户端选项里，不写入日志或界面提示。
 /// </summary>
 public sealed class TranslationSession : IAsyncDisposable
@@ -52,8 +52,16 @@ public sealed class TranslationSession : IAsyncDisposable
     private readonly AutoResetEvent _chunkAvailable = new(false);
 
     private int _queuedBytes;
-    private readonly Channel<AudioDeviceInfo> _deviceChanges = Channel.CreateBounded<AudioDeviceInfo>(
-        new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropOldest });
+    private sealed record InputChange(AudioDeviceInfo? Device, ChromeTabSource? Tab);
+    private Channel<InputChange>? _deviceChanges;
+
+    internal bool TrySwitchTab(ChromeTabSource tab)
+    {
+        _selectedId = null;
+        return _phase is SessionPhase.Connecting or SessionPhase.Running
+            && _deviceChanges?.Writer.TryWrite(new(null, tab)) == true;
+    }
+
     private string? _selectedId;
 
     public void SelectDevice(AudioDeviceInfo device)
@@ -61,7 +69,7 @@ public sealed class TranslationSession : IAsyncDisposable
         if (_selectedId == device.DeviceId) return;
         _selectedId = device.DeviceId;
         if (_phase is SessionPhase.Connecting or SessionPhase.Running)
-            _deviceChanges.Writer.TryWrite(device);
+            _deviceChanges?.Writer.TryWrite(new(device, null));
     }
 
     private IAudioSource? _source;
@@ -230,7 +238,6 @@ public sealed class TranslationSession : IAsyncDisposable
             createClient = () => new TencentRealtimeClient(config);
         }
 
-        while (_deviceChanges.Reader.TryRead(out _)) { }
         var sourceKind = SelectedSourceKind;
         var preferredDevice = sourceKind switch
         {
@@ -260,6 +267,7 @@ public sealed class TranslationSession : IAsyncDisposable
             return;
         }
 
+        _captions.BeginSession();
         CancellationToken token;
         int runId;
 
@@ -287,14 +295,17 @@ public sealed class TranslationSession : IAsyncDisposable
             _phase = SessionPhase.Connecting;
             _message = "正在建立连接";
             _error = null;
-            _runTask = Task.Run(() => RunAsync(runId, createClient, token), CancellationToken.None);
+            var changes = _deviceChanges = Channel.CreateBounded<InputChange>(
+                new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropOldest },
+                dropped => dropped.Tab?.Dispose());
+            _runTask = Task.Run(() => RunAsync(runId, createClient, changes, token), CancellationToken.None);
         }
 
         SessionLog.Write($"START run={runId} source={sourceKind} model={(_settings.UseDoubao ? "豆包同传 2.0" : _settings.UseTrtc ? "腾讯 TRTC 2.0" : _settings.UseTencent ? "TRTC" : _settings.BailianModel)} target={options.TargetLanguage}");
         RaiseStatus();
     }
 
-    /// <summary>请求停止：停止采集 → 发送 session.finish → 等待尾包结果 → 断开。</summary>
+    /// <summary>请求停止采集和发送，跳过尾包识别。</summary>
     public void Stop()
     {
         CancellationTokenSource? cts;
@@ -339,7 +350,7 @@ public sealed class TranslationSession : IAsyncDisposable
 
     // ------------------------------------------------------------------ 运行流程
 
-    private async Task RunAsync(int runId, Func<IRealtimeClient> createClient, CancellationToken cancellationToken)
+    private async Task RunAsync(int runId, Func<IRealtimeClient> createClient, Channel<InputChange> changes, CancellationToken cancellationToken)
     {
         var source = _source!;
         var resampler = _resampler!;
@@ -377,6 +388,23 @@ public sealed class TranslationSession : IAsyncDisposable
         source.DataAvailable += OnData;
         source.CaptureStopped += OnCaptureStopped;
 
+        void ReplaceSource(InputChange change)
+        {
+            var next = (IAudioSource?)change.Tab ??
+                AudioDevices.Open(change.Device!.Kind, change.Device.DeviceId);
+            Volatile.Write(ref captureActive, 0);
+            source.DataAvailable -= OnData;
+            source.CaptureStopped -= OnCaptureStopped;
+            source.Dispose();
+            source = next;
+            chrome = change.Tab;
+            resampler = new PcmResampler(source.Format);
+            captureFailed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            ResetQueue();
+            source.DataAvailable += OnData;
+            source.CaptureStopped += OnCaptureStopped;
+        }
+
         IRealtimeClient? client = null;
         Task? senderTask = null;
         CancellationTokenSource? sendCts = null;
@@ -386,6 +414,7 @@ public sealed class TranslationSession : IAsyncDisposable
             while (true)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                if (changes.Reader.TryRead(out var pending)) ReplaceSource(pending);
                 if (chrome != null && captureFailed.Task.IsCompletedSuccessfully)
                     throw await captureFailed.Task.ConfigureAwait(false);
                 if (chrome is { IsReady: false })
@@ -437,6 +466,7 @@ public sealed class TranslationSession : IAsyncDisposable
                 ResetQueue();
                 try
                 {
+                    if (changes.Reader.TryRead(out var latest)) ReplaceSource(latest);
                     source.Start();
                 }
                 catch (Exception ex)
@@ -476,7 +506,7 @@ public sealed class TranslationSession : IAsyncDisposable
                 using var changeWait = new CancellationTokenSource();
                 while (true)
                 {
-                    var changed = _deviceChanges.Reader.WaitToReadAsync(changeWait.Token).AsTask();
+                    var changed = changes.Reader.WaitToReadAsync(changeWait.Token).AsTask();
                     completed = await Task.WhenAny(stopRequested.Task, disconnected.Task, changed, captureFailed.Task).ConfigureAwait(false);
                     // 拔出设备时，WASAPI 可能先于 Windows 默认设备通知报错。
                     if (completed == captureFailed.Task && chrome == null)
@@ -487,23 +517,12 @@ public sealed class TranslationSession : IAsyncDisposable
                         completed = stopRequested.Task.IsCompleted ? stopRequested.Task : disconnected.Task;
                         break;
                     }
-                    if (!_deviceChanges.Reader.TryRead(out var device)) break;
-
-                    Volatile.Write(ref captureActive, 0);
-                    source.DataAvailable -= OnData;
-                    source.CaptureStopped -= OnCaptureStopped;
-                    source.Stop();
-                    captureFailed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                    if (!changes.Reader.TryRead(out var change)) break;
                     try
                     {
-                        var oldSource = source;
-                        source = AudioDevices.Open(device.Kind, device.DeviceId);
-                        oldSource.Dispose();
-                        resampler = new PcmResampler(source.Format);
-                        source.DataAvailable += OnData;
-                        source.CaptureStopped += OnCaptureStopped;
-                        Volatile.Write(ref captureActive, 1);
+                        ReplaceSource(change);
                         source.Start();
+                        Volatile.Write(ref captureActive, 1);
                     }
                     catch (Exception ex)
                     {
@@ -518,28 +537,13 @@ public sealed class TranslationSession : IAsyncDisposable
 
                 if (completed == stopRequested.Task || cancellationToken.IsCancellationRequested)
                 {
-                    // 正常停止：停采集 → 停发送 → session.finish → 等 session.finished
                     try { source.Stop(); } catch (Exception) { }
-
-                    _phase = SessionPhase.Stopping;
-                    _message = "正在等待尾包识别结果";
-                    RaiseStatus();
-
                     await StopSenderAsync(senderTask, sendCts).ConfigureAwait(false);
                     senderTask = null;
 
-                    // 把已采集但尚未发出的尾包补齐（最多 1 秒），避免最后一句话被截断
-                    DrainQueueToClient(client, cancellationToken);
-
-                    SessionLog.Write($"FINISH requested by stop, waiting for session.finished");
-                    var finished = await client.FinishAsync(CancellationToken.None).ConfigureAwait(false);
-                    SessionLog.Write($"FINISH result={finished}");
-                    if (!finished)
-                    {
-                        _usageMayBeIncomplete = true;
-                        Notice?.Invoke("未在预期时间内收到服务端收尾确认，已直接断开连接。");
-                    }
-                    await client.CloseGracefullyAsync().ConfigureAwait(false);
+                    // 主动停止时丢弃未发送的音频，不再等待最后一轮识别和用量回报。
+                    _usageMayBeIncomplete = true;
+                    await client.CloseWithoutFinishAsync().ConfigureAwait(false);
                     break;
                 }
 
@@ -637,7 +641,7 @@ public sealed class TranslationSession : IAsyncDisposable
             {
                 await StopSenderAsync(senderTask, sendCts).ConfigureAwait(false);
                 senderTask = null;
-                await client.CloseGracefullyAsync().ConfigureAwait(false);
+                await client.CloseWithoutFinishAsync().ConfigureAwait(false);
             }
             FinishRun("已停止", null);
         }
@@ -657,6 +661,8 @@ public sealed class TranslationSession : IAsyncDisposable
         }
         finally
         {
+            changes.Writer.TryComplete();
+            while (changes.Reader.TryRead(out var pending)) pending.Tab?.Dispose();
             Volatile.Write(ref captureActive, 0);
             source.DataAvailable -= OnData;
             source.CaptureStopped -= OnCaptureStopped;
@@ -765,38 +771,6 @@ public sealed class TranslationSession : IAsyncDisposable
         catch (Exception ex) when (ex is System.Net.WebSockets.WebSocketException or ObjectDisposedException or RealtimeConnectionException or InvalidOperationException)
         {
             // 发送失败说明连接已坏，接收线程会同步感知并进入重连流程。
-        }
-    }
-
-    /// <summary>停止采集后把队列中剩余音频直接补发给服务端，最多发送 10 个分片（1 秒）。</summary>
-    private void DrainQueueToClient(IRealtimeClient client, CancellationToken cancellationToken)
-    {
-        if (client.State != RealtimeConnectionState.Ready)
-        {
-            return;
-        }
-
-        try
-        {
-            var chunk = new byte[RealtimeProtocol.InputChunkBytes];
-            for (var i = 0; i < 10; i++)
-            {
-                var filled = DequeuePcm(chunk, RealtimeProtocol.InputChunkBytes, cancellationToken);
-                if (filled == 0)
-                {
-                    break;
-                }
-                if (filled < RealtimeProtocol.InputChunkBytes)
-                {
-                    Array.Clear(chunk, filled, RealtimeProtocol.InputChunkBytes - filled);
-                }
-                client.SendAudioAsync(chunk, RealtimeProtocol.InputChunkBytes, CancellationToken.None).GetAwaiter().GetResult();
-                Interlocked.Add(ref _sentBytes, RealtimeProtocol.InputChunkBytes);
-            }
-        }
-        catch (Exception)
-        {
-            // 尾包补发失败不阻塞收尾。
         }
     }
 
