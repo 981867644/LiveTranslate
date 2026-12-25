@@ -42,8 +42,13 @@ public sealed class LanguageRules
     public static readonly LanguageRules Doubao = new(
         [new("auto", "自动识别（中英）"), Mutual, .. DoubaoLanguages, .. Dialects], DoubaoLanguages);
 
-    public static LanguageRules For(AppSettings settings) =>
-        settings.UseDoubao ? Doubao : settings.UseTrtc ? Trtc : settings.UseTencent ? Tencent : Qwen38;
+    public static LanguageRules For(AppSettings settings) => settings.Provider switch
+    {
+        TranslationProvider.Doubao => Doubao,
+        TranslationProvider.Trtc => Trtc,
+        TranslationProvider.Tencent => Tencent,
+        _ => Qwen38
+    };
 
     public IReadOnlyList<LanguageOption> Sources { get; }
     private readonly IReadOnlyList<LanguageOption> _targets;

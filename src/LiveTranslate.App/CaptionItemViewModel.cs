@@ -11,7 +11,7 @@ public sealed class CaptionItemViewModel : INotifyPropertyChanged
     private string _translationText = string.Empty;
     private string _translationPending = string.Empty;
     private bool _isLive;
-    private bool _translationFinal;
+    private CaptionLine? _lastLine;
     private string _meta = string.Empty;
 
     public CaptionItemViewModel(CaptionLine line)
@@ -32,18 +32,17 @@ public sealed class CaptionItemViewModel : INotifyPropertyChanged
 
     public bool IsLive { get => _isLive; private set => Set(ref _isLive, value); }
 
-    public bool TranslationFinal { get => _translationFinal; private set => Set(ref _translationFinal, value); }
-
     public string Meta { get => _meta; private set => Set(ref _meta, value); }
 
     public void Update(CaptionLine line)
     {
+        if (ReferenceEquals(line, _lastLine)) return;
+        _lastLine = line;
         SourceText = line.SourceText;
         SourcePending = line.SourcePending;
         TranslationText = line.TranslationText;
         TranslationPending = line.TranslationPending;
         IsLive = line.IsLive;
-        TranslationFinal = line.TranslationFinal;
 
         var speaker = line.SpeakerId is { } id ? $"说话人 {id} · " : string.Empty;
         Meta = speaker + line.CreatedAt.ToString("HH:mm:ss");

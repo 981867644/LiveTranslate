@@ -24,7 +24,8 @@ public sealed class TencentRealtimeClient(TencentOptions options) : IRealtimeCli
     {
         var start = TencentProtocol.Start(options, SessionId);
         _state = RealtimeConnectionState.Connecting;
-        var uri = new Uri($"wss://realtime.cloud-rtc.com/v2/realtime/translate?voice_id={SessionId}");
+        // 按腾讯客服建议测试翻译入口，握手成功不代表服务端采用了该引擎。
+        var uri = new Uri($"wss://realtime.cloud-rtc.com/v2/realtime/translate?voice_id={SessionId}&engine_model_type=bigmodel");
         await _socket.ConnectAsync(uri, token).ConfigureAwait(false);
         await _socket.SendAsync(start.AsMemory(), WebSocketMessageType.Text, true, token).ConfigureAwait(false);
         _state = RealtimeConnectionState.Ready;

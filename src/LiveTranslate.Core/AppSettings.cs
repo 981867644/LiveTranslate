@@ -5,6 +5,8 @@ using LiveTranslate.Core.Protocol;
 
 namespace LiveTranslate.Core;
 
+public enum TranslationProvider { Bailian, Tencent, Doubao, Trtc }
+
 /// <summary>持久化到本机的用户设置（包含 API Key，存放在当前用户配置目录）。</summary>
 public sealed class AppSettings
 {
@@ -47,12 +49,9 @@ public sealed class AppSettings
     /// <summary>source = 自动识别。</summary>
     public string SourceLanguage { get; set; } = "auto";
 
-    /// <summary>系统声音 / 麦克风两种输入源各自的偏好设备。</summary>
+    /// <summary>系统声音的首选播放设备。</summary>
     [JsonIgnore]
     public string? LoopbackDeviceId { get; set; }
-
-    [JsonIgnore]
-    public string? MicrophoneDeviceId { get; set; }
 
     /// <summary>true = 仅文本输出（节省流量与费用），false = 文本 + 译音。</summary>
     public bool TextOnly { get; set; } = true;
@@ -71,8 +70,6 @@ public sealed class AppSettings
 
     public double? WindowTop { get; set; }
 
-    [JsonIgnore]
-    public bool UseMicrophone { get; set; }
     public bool MainMaximized { get; set; }
     public sealed record DialogBounds(double Left, double Top, double Width, double Height, bool Maximized);
     public DialogBounds? SettingsWindowBounds { get; set; }
@@ -148,20 +145,40 @@ public sealed class AppSettings
         return copy;
     }
 
+    // 兼容现有配置中的三个布尔字段，业务代码统一按同一优先级选择服务。
+    [JsonIgnore]
+    public TranslationProvider Provider => UseDoubao ? TranslationProvider.Doubao
+        : UseTrtc ? TranslationProvider.Trtc : UseTencent ? TranslationProvider.Tencent : TranslationProvider.Bailian;
+
+    [JsonIgnore]
+    public string ModelName => Provider switch
+    {
+        TranslationProvider.Doubao => "豆包同传 2.0",
+        TranslationProvider.Trtc => "腾讯 TRTC 2.0",
+        TranslationProvider.Tencent => "腾讯 TRTC",
+        _ => BailianModel
+    };
+
+    private string ProviderKey => Provider switch
+    {
+        TranslationProvider.Doubao => "doubao",
+        TranslationProvider.Trtc => "trtc2",
+        TranslationProvider.Tencent => "tencent",
+        _ => "bailian"
+    };
+
     private void RememberLanguages()
     {
-        var current = UseDoubao ? "doubao" : UseTrtc ? "trtc2" : UseTencent ? "tencent" : "bailian";
-        ProviderLanguages[current] = new(SourceLanguage, TargetLanguage);
+        ProviderLanguages[ProviderKey] = new(SourceLanguage, TargetLanguage);
     }
 
     public void SwitchProvider(int index)
     {
         RememberLanguages();
-        UseDoubao = index == 2;
-        UseTencent = index == 1;
-        UseTrtc = index == 3;
-        var next = UseDoubao ? "doubao" : UseTrtc ? "trtc2" : UseTencent ? "tencent" : "bailian";
-        if (ProviderLanguages.TryGetValue(next, out var languages))
+        UseDoubao = index == (int)TranslationProvider.Doubao;
+        UseTencent = index == (int)TranslationProvider.Tencent;
+        UseTrtc = index == (int)TranslationProvider.Trtc;
+        if (ProviderLanguages.TryGetValue(ProviderKey, out var languages))
         {
             SourceLanguage = languages.Source;
             TargetLanguage = languages.Target;
@@ -228,22 +245,9 @@ public static class SettingsStore
                 if (settings != null)
                 {
                     // 旧版可能自动写入预设的 SDKAppID，仅接受用户重新保存的加密值。
-                    settings.TencentAppId = settings.TencentAppId?.StartsWith("dpapi:", StringComparison.Ordinal) == true
-                        ? SecretProtector.Unprotect(settings.TencentAppId) : string.Empty;
-                    settings.DoubaoKey = SecretProtector.Unprotect(settings.DoubaoKey);
-                    settings.TencentKey = SecretProtector.Unprotect(settings.TencentKey);
-                    settings.TrtcAppId = SecretProtector.Unprotect(settings.TrtcAppId);
-                    settings.TrtcSdkKey = SecretProtector.Unprotect(settings.TrtcSdkKey);
-                    settings.TrtcSecretId = SecretProtector.Unprotect(settings.TrtcSecretId);
-                    settings.TrtcSecretKey = SecretProtector.Unprotect(settings.TrtcSecretKey);
-                    settings.ApiKey = SecretProtector.Unprotect(settings.ApiKey);
-                    settings.WorkspaceId = SecretProtector.Unprotect(settings.WorkspaceId);
-                    settings.BaseUrl = SecretProtector.Unprotect(settings.BaseUrl);
-                    settings.DoubaoUrl = SecretProtector.Unprotect(settings.DoubaoUrl);
-                    settings.DoubaoResourceId = SecretProtector.Unprotect(settings.DoubaoResourceId);
-                    settings.DoubaoGlossary = SecretProtector.Unprotect(settings.DoubaoGlossary);
-                    settings.DoubaoHotwords = SecretProtector.Unprotect(settings.DoubaoHotwords);
-                    settings.HotwordsText = SecretProtector.Unprotect(settings.HotwordsText);
+                    if (settings.TencentAppId?.StartsWith("dpapi:", StringComparison.Ordinal) != true)
+                        settings.TencentAppId = string.Empty;
+                    TransformSecrets(settings, SecretProtector.Unprotect);
                     settings.Normalize();
                     return settings;
                 }
@@ -259,6 +263,26 @@ public static class SettingsStore
         return fresh;
     }
 
+    // 读写共用字段清单，新增敏感设置只需在此登记一次。
+    internal static void TransformSecrets(AppSettings settings, Func<string?, string> transform)
+    {
+        settings.TencentAppId = transform(settings.TencentAppId);
+        settings.DoubaoKey = transform(settings.DoubaoKey);
+        settings.TencentKey = transform(settings.TencentKey);
+        settings.TrtcAppId = transform(settings.TrtcAppId);
+        settings.TrtcSdkKey = transform(settings.TrtcSdkKey);
+        settings.TrtcSecretId = transform(settings.TrtcSecretId);
+        settings.TrtcSecretKey = transform(settings.TrtcSecretKey);
+        settings.ApiKey = transform(settings.ApiKey);
+        settings.WorkspaceId = transform(settings.WorkspaceId);
+        settings.BaseUrl = transform(settings.BaseUrl);
+        settings.DoubaoUrl = transform(settings.DoubaoUrl);
+        settings.DoubaoResourceId = transform(settings.DoubaoResourceId);
+        settings.DoubaoGlossary = transform(settings.DoubaoGlossary);
+        settings.DoubaoHotwords = transform(settings.DoubaoHotwords);
+        settings.HotwordsText = transform(settings.HotwordsText);
+    }
+
     public static event Action? SaveFailed;
 
     public static bool Save(AppSettings settings)
@@ -269,21 +293,7 @@ public static class SettingsStore
             // 写盘前加密；Load 时再解密，避免 API Key 以明文形式留在配置文件中。
             // 必须序列化副本：调用方（主窗口）会继续持有 settings，原地改成密文会导致下一次保存二次加密。
             var persisted = settings.Clone();
-            persisted.TencentAppId = SecretProtector.Protect(settings.TencentAppId);
-            persisted.DoubaoKey = SecretProtector.Protect(settings.DoubaoKey);
-            persisted.TencentKey = SecretProtector.Protect(settings.TencentKey);
-            persisted.TrtcAppId = SecretProtector.Protect(settings.TrtcAppId);
-            persisted.TrtcSdkKey = SecretProtector.Protect(settings.TrtcSdkKey);
-            persisted.TrtcSecretId = SecretProtector.Protect(settings.TrtcSecretId);
-            persisted.TrtcSecretKey = SecretProtector.Protect(settings.TrtcSecretKey);
-            persisted.ApiKey = SecretProtector.Protect(settings.ApiKey);
-            persisted.WorkspaceId = SecretProtector.Protect(settings.WorkspaceId);
-            persisted.BaseUrl = SecretProtector.Protect(settings.BaseUrl);
-            persisted.DoubaoUrl = SecretProtector.Protect(settings.DoubaoUrl);
-            persisted.DoubaoResourceId = SecretProtector.Protect(settings.DoubaoResourceId);
-            persisted.DoubaoGlossary = SecretProtector.Protect(settings.DoubaoGlossary);
-            persisted.DoubaoHotwords = SecretProtector.Protect(settings.DoubaoHotwords);
-            persisted.HotwordsText = SecretProtector.Protect(settings.HotwordsText);
+            TransformSecrets(persisted, SecretProtector.Protect);
             Directory.CreateDirectory(SettingsDirectory);
             var json = JsonSerializer.Serialize(persisted, JsonOptions);
 

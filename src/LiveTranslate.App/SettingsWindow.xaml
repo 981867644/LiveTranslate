@@ -6,7 +6,6 @@
         ResizeMode="CanResize" Background="{StaticResource BgBrush}" Foreground="{StaticResource TextBrush}"
         FontFamily="Microsoft YaHei UI">
     <Window.Resources>
-        <sys:Double x:Key="SliderValue">0.6</sys:Double>
         <Style x:Key="TrtcHelp" TargetType="Button">
             <Setter Property="ToolTipService.InitialShowDelay" Value="0"/>
             <Setter Property="ToolTipService.ShowDuration" Value="30000"/>
@@ -36,15 +35,10 @@
             </Style.Triggers>
         </Style>
         <Style x:Key="BailianSettings" TargetType="StackPanel">
+            <Setter Property="Visibility" Value="Collapsed"/>
             <Style.Triggers>
-                <DataTrigger Binding="{Binding SelectedIndex, ElementName=ProviderCombo}" Value="2">
-                    <Setter Property="Visibility" Value="Collapsed"/>
-                </DataTrigger>
-                <DataTrigger Binding="{Binding SelectedIndex, ElementName=ProviderCombo}" Value="1">
-                    <Setter Property="Visibility" Value="Collapsed"/>
-                </DataTrigger>
-                <DataTrigger Binding="{Binding SelectedIndex, ElementName=ProviderCombo}" Value="3">
-                    <Setter Property="Visibility" Value="Collapsed"/>
+                <DataTrigger Binding="{Binding SelectedIndex, ElementName=ProviderCombo}" Value="0">
+                    <Setter Property="Visibility" Value="Visible"/>
                 </DataTrigger>
             </Style.Triggers>
         </Style>

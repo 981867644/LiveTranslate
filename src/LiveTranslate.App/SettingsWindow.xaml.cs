@@ -3,7 +3,6 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using LiveTranslate.Core;
-using LiveTranslate.Core.Protocol;
 
 namespace LiveTranslate.App;
 
@@ -106,7 +105,7 @@ public partial class SettingsWindow : Window
             }
             if (bounds.Maximized) WindowState = WindowState.Maximized;
         }
-        ProviderCombo.SelectedIndex = settings.UseDoubao ? 2 : settings.UseTrtc ? 3 : settings.UseTencent ? 1 : 0;
+        ProviderCombo.SelectedIndex = (int)settings.Provider;
         DoubaoUrlBox.Text = settings.DoubaoUrl ?? "";
         DoubaoUrlBox.ToolTip = AppSettings.DefaultDoubaoUrl;
         DoubaoResourceBox.Text = settings.DoubaoResourceId ?? "";
@@ -121,7 +120,6 @@ public partial class SettingsWindow : Window
         TencentKeyBox.Password = settings.TencentKey ?? "";
 
         ApiKeyBox.Password = settings.ApiKey ?? string.Empty;
-        ApiKeyText.Text = settings.ApiKey ?? string.Empty;
         WorkspaceBox.Text = settings.WorkspaceId ?? string.Empty;
         BailianModelBox.Text = settings.BailianModel;
         BaseUrlBox.Text = settings.BaseUrl ?? string.Empty;
@@ -192,7 +190,7 @@ public partial class SettingsWindow : Window
     {
         var defaults = new AppSettings();
         defaults.SwitchProvider(ProviderCombo.SelectedIndex);
-        if (!defaults.UseDoubao && !defaults.UseTencent && !defaults.UseTrtc)
+        if (defaults.Provider == TranslationProvider.Bailian)
         {
             SensitivitySlider.Value = defaults.VadSensitivity;
             SilenceCombo.SelectedItem = defaults.SilenceDurationMs;
@@ -204,7 +202,6 @@ public partial class SettingsWindow : Window
     private void Cancel_Click(object sender, RoutedEventArgs e)
     {
         DialogResult = false;
-        Close();
     }
 
     private void OpenTrtcHelp(object sender, RoutedEventArgs e)
@@ -248,6 +245,5 @@ public partial class SettingsWindow : Window
         Edited.Normalize();
 
         DialogResult = true;
-        Close();
     }
 }

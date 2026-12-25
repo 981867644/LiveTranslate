@@ -115,7 +115,6 @@ internal sealed class ChromeTabSource : IAudioSource
                 {
                     timeout.CancelAfter(TimeSpan.FromSeconds(15));
                     DataAvailable?.Invoke(packet);
-                    packet = new byte[1280];
                     offset = 0;
                 }
                 part = await socket.ReceiveAsync(packet.AsMemory(offset), CancellationToken.None).ConfigureAwait(false);

@@ -62,8 +62,6 @@
                         <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                             <ToggleButton x:Name="SystemSourceButton" Style="{StaticResource SegmentedToggle}" Content="系统声音"
                                           IsChecked="True" Click="SourceButton_Click"/>
-                            <ToggleButton x:Name="MicSourceButton" Style="{StaticResource SegmentedToggle}" Content="麦克风"
-                                          Margin="4,0,0,0" Click="SourceButton_Click"/>
                             <ToggleButton x:Name="ChromeSourceButton" Style="{StaticResource SegmentedToggle}" Content="Chrome 标签页"
                                           Margin="4,0,0,0" Click="SourceButton_Click"/>
                         </StackPanel>
@@ -166,12 +164,12 @@
                            TextAlignment="Center" Margin="40" Foreground="{StaticResource MutedBrush}" FontSize="12" LineHeight="24">
                     <Run Text="选择音频输入源，点击「开始翻译」" FontWeight="SemiBold" Foreground="#FF9AA8BC"/>
                     <LineBreak/>
-                    <Run Text="播放系统声音或对着麦克风说话，原文与译文将实时显示在这里"/>
+                    <Run Text="播放系统声音或 Chrome 标签页音频，原文与译文将实时显示在这里"/>
                 </TextBlock>
 
                 <ScrollViewer x:Name="CaptionScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                               Padding="12,10,12,4" CanContentScroll="False">
-                    <ItemsControl x:Name="CaptionList" ItemsSource="{Binding}">
+                    <ItemsControl x:Name="CaptionList">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
                                 <Border Margin="0,0,0,10" Padding="12,10,12,11" CornerRadius="9"

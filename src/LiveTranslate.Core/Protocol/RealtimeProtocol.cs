@@ -200,6 +200,14 @@ public static class RealtimeProtocol
         };
     }
 
+    internal static void WriteAppendAudio(Utf8JsonWriter writer, ReadOnlySpan<byte> pcm)
+    {
+        writer.WriteStartObject();
+        writer.WriteString("type"u8, "input_audio_buffer.append"u8);
+        writer.WriteBase64String("audio"u8, pcm);
+        writer.WriteEndObject();
+    }
+
     public static JsonObject BuildAppendAudio(string base64Pcm) => new()
     {
         ["type"] = "input_audio_buffer.append",

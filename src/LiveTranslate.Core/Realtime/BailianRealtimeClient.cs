@@ -1,5 +1,5 @@
+using System.Buffers;
 ﻿using System.Net.WebSockets;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using LiveTranslate.Core.Protocol;
@@ -20,9 +20,7 @@ public sealed class RealtimeClientOptions
     /// <summary>cn-beijing 或 ap-southeast-1。</summary>
     public string Region { get; init; } = "cn-beijing";
 
-
     public RealtimeSessionOptions Session { get; init; } = new();
-
 
 }
 
@@ -45,25 +43,11 @@ public sealed class RealtimeServerException : Exception
     }
 }
 
-public enum RealtimeConnectionState
-{
-    Disconnected,
-    Connecting,
-    Configuring,
-    Ready,
-    Finishing,
-    Closed,
-}
-
-public sealed record ConnectionClosedInfo(RealtimeConnectionState State, int? CloseStatus, string? CloseDescription, bool Clean, string? Error);
-
-public sealed record StatusChangedInfo(RealtimeConnectionState State, string Detail);
-
 /// <summary>
 /// 百炼 Qwen-LiveTranslate-Realtime WebSocket 客户端。
 /// 负责鉴权握手、session.update 配置确认、音频上行、事件接收与收尾（session.finish → session.finished）。
 /// </summary>
-public sealed class BailianRealtimeClient : IAsyncDisposable
+public sealed class BailianRealtimeClient : IRealtimeClient
 {
     private const int MaxMessageBytes = 4 * 1024 * 1024;
     private const int HandshakeTimeoutMs = 15000;
@@ -73,6 +57,7 @@ public sealed class BailianRealtimeClient : IAsyncDisposable
     private readonly RealtimeClientOptions _options;
     private ClientWebSocket? _socket;
     private Task? _receiveTask;
+    private readonly ArrayBufferWriter<byte> _sendBuffer = new(8192);
     private readonly SemaphoreSlim _sendLock = new(1, 1);
     private readonly TaskCompletionSource _sessionCreated = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource _sessionUpdated = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -163,10 +148,7 @@ public sealed class BailianRealtimeClient : IAsyncDisposable
 
     /// <summary>发送 100 ms 的 16 kHz 单声道 16 位 PCM 音频分片。</summary>
     public Task SendAudioAsync(byte[] pcm16kMono, int length, CancellationToken cancellationToken = default)
-    {
-        var base64 = Convert.ToBase64String(pcm16kMono, 0, length);
-        return SendJsonAsync(RealtimeProtocol.BuildAppendAudio(base64), cancellationToken);
-    }
+        => SendJsonAsync(null, cancellationToken, pcm16kMono.AsMemory(0, length));
 
     public Task SendCommitAsync(CancellationToken cancellationToken = default)
         => SendJsonAsync(RealtimeProtocol.BuildCommit(), cancellationToken);
@@ -203,14 +185,15 @@ public sealed class BailianRealtimeClient : IAsyncDisposable
         return await WaitFinishedAsync(FinishTimeoutMs, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>正常关闭：发送 session.finish 并尽力等待收尾，超时后直接断开。</summary>
-    public async Task CloseGracefullyAsync(CancellationToken cancellationToken = default)
-    {
-        if (_disposed != 0)
-        {
-            return;
-        }
+    Task IRealtimeClient.CloseGracefullyAsync() => CloseGracefullyAsync();
+    Task IRealtimeClient.CloseWithoutFinishAsync() => AbortAsync();
 
+    /// <summary>正常关闭：发送 session.finish 并尽力等待收尾，超时后直接断开。</summary>
+    public Task CloseGracefullyAsync(CancellationToken cancellationToken = default)
+        => _disposed == 0 ? FinishAndCloseAsync(cancellationToken) : Task.CompletedTask;
+
+    private async Task FinishAndCloseAsync(CancellationToken cancellationToken)
+    {
         try
         {
             if (_socket is { State: WebSocketState.Open })
@@ -259,19 +242,7 @@ public sealed class BailianRealtimeClient : IAsyncDisposable
             return;
         }
 
-        try
-        {
-            if (_socket is { State: WebSocketState.Open })
-            {
-                await FinishAsync(CancellationToken.None).ConfigureAwait(false);
-                await CloseSocketAsync(WebSocketCloseStatus.NormalClosure, "client closing").ConfigureAwait(false);
-            }
-        }
-        catch (Exception)
-        {
-            // 忽略。
-        }
-
+        await FinishAndCloseAsync(CancellationToken.None).ConfigureAwait(false);
         _socket?.Dispose();
         _sendLock.Dispose();
     }
@@ -294,7 +265,8 @@ public sealed class BailianRealtimeClient : IAsyncDisposable
         await stage.ConfigureAwait(false);
     }
 
-    private async Task SendJsonAsync(JsonObject payload, CancellationToken cancellationToken)
+    private async Task SendJsonAsync(JsonObject? payload, CancellationToken cancellationToken,
+        ReadOnlyMemory<byte> pcm = default)
     {
         var socket = _socket;
         if (socket == null || socket.State != WebSocketState.Open)
@@ -302,11 +274,17 @@ public sealed class BailianRealtimeClient : IAsyncDisposable
             throw new RealtimeConnectionException("连接已断开。", null);
         }
 
-        var bytes = Encoding.UTF8.GetBytes(payload.ToJsonString());
         await _sendLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await socket.SendAsync(bytes.AsMemory(), WebSocketMessageType.Text, true, cancellationToken).ConfigureAwait(false);
+            // 直接写入 UTF-8 缓冲，避免每个分片创建 Base64 字符串、JSON 对象及其副本。
+            _sendBuffer.ResetWrittenCount();
+            using (var writer = new Utf8JsonWriter(_sendBuffer))
+            {
+                if (payload != null) payload.WriteTo(writer);
+                else RealtimeProtocol.WriteAppendAudio(writer, pcm.Span);
+            }
+            await socket.SendAsync(_sendBuffer.WrittenMemory, WebSocketMessageType.Text, true, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -382,7 +360,7 @@ public sealed class BailianRealtimeClient : IAsyncDisposable
                     continue;
                 }
 
-                DispatchMessage(message.GetBuffer().AsSpan(0, (int)message.Length));
+                DispatchMessage(message.GetBuffer().AsMemory(0, (int)message.Length));
             }
         }
         catch (Exception ex) when (ex is WebSocketException or OperationCanceledException or ObjectDisposedException or InvalidOperationException)
@@ -417,36 +395,28 @@ public sealed class BailianRealtimeClient : IAsyncDisposable
         return new RealtimeConnectionException("连接已被关闭。", null);
     }
 
-    private void DispatchMessage(ReadOnlySpan<byte> utf8Json)
+    private void DispatchMessage(ReadOnlyMemory<byte> utf8Json)
     {
-        // 译音分片数据量较大且无需聚合，单独快速处理，避免构造完整事件对象。
-        if (utf8Json.Length > 64 && utf8Json.IndexOf("\"response.audio.delta\""u8) >= 0)
+        RealtimeEvent? evt;
+        try
         {
-            try
+            using var document = JsonDocument.Parse(utf8Json);
+            var root = document.RootElement;
+            if (root.ValueKind == JsonValueKind.Object &&
+                root.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String &&
+                type.ValueEquals("response.audio.delta"u8))
             {
-                using var document = JsonDocument.Parse(utf8Json.ToArray());
-                var root = document.RootElement;
-                if (root.ValueKind == JsonValueKind.Object
-                    && root.TryGetProperty("type", out var typeElement)
-                    && typeElement.GetString() == "response.audio.delta"
-                    && root.TryGetProperty("delta", out var deltaElement)
-                    && deltaElement.ValueKind == JsonValueKind.String)
-                {
-                    var payload = Convert.FromBase64String(deltaElement.GetString() ?? string.Empty);
-                    if (payload.Length > 0)
-                    {
-                        TranslatedAudio?.Invoke(payload);
-                    }
-                }
+                if (TranslatedAudio is { } receive && root.TryGetProperty("delta", out var delta) &&
+                    delta.ValueKind == JsonValueKind.String && delta.TryGetBytesFromBase64(out var audio) && audio.Length > 0)
+                    receive(audio);
+                return;
             }
-            catch (Exception)
-            {
-                // 非法译音分片忽略，不影响字幕主流程。
-            }
+            evt = RealtimeEventParser.Parse(root);
+        }
+        catch (JsonException)
+        {
             return;
         }
-
-        var evt = RealtimeEventParser.Parse(utf8Json);
         if (evt == null)
         {
             return;

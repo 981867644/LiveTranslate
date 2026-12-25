@@ -4,33 +4,23 @@ using NAudio.Wave;
 namespace LiveTranslate.Core.Audio;
 
 /// <summary>
-/// 基于 WASAPI 共享模式的采集：系统声音使用 Loopback 标志，麦克风使用普通 Capture。
+/// 通过 WASAPI 环回采集播放设备的系统声音。
 /// 底层由 Windows 音频引擎完成重采样与混音，进程内几乎不增加额外占用。
 /// </summary>
 public sealed class WasapiCaptureSource : IAudioSource
 {
-    private readonly WasapiCapture _capture;
+    private readonly WasapiLoopbackCapture _capture;
     private readonly MMDevice _device;
-    private readonly bool _isLoopback;
     private int _started;
     private int _stopped;
 
-    public WasapiCaptureSource(MMDevice device, AudioSourceKind kind)
+    public WasapiCaptureSource(MMDevice device)
     {
         _device = device;
-        _isLoopback = kind == AudioSourceKind.SystemLoopback;
 
         // 共享模式下由 Windows 音频引擎按设备混音格式交付数据（通常是 48 kHz 浮点或 16 位 PCM），
         // 声道数与采样率不做假设，统一交给 PcmResampler 转换为 16 kHz 单声道 16 位 PCM。
-        if (_isLoopback)
-        {
-            _capture = new WasapiLoopbackCapture(device);
-        }
-        else
-        {
-            _capture = new WasapiCapture(device, true, 100);
-        }
-
+        _capture = new WasapiLoopbackCapture(device);
         _capture.DataAvailable += OnDataAvailable;
         _capture.RecordingStopped += OnRecordingStopped;
 

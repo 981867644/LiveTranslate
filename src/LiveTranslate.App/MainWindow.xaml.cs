@@ -7,7 +7,6 @@ using System.Windows.Media;
 using LiveTranslate.Core;
 using LiveTranslate.Core.Audio;
 using LiveTranslate.Core.Captions;
-using LiveTranslate.Core.Protocol;
 using LiveTranslate.Core.Realtime;
 
 namespace LiveTranslate.App;
@@ -20,12 +19,8 @@ public partial class MainWindow : Window
     private readonly TranslationSession _session;
     private readonly AudioPreview _preview = new();
     private readonly ObservableCollection<CaptionItemViewModel> _items = new();
-    private readonly Dictionary<long, CaptionItemViewModel> _itemsById = new();
+    private int _captionRefreshPending;
     private readonly DispatcherTimer _timer;
-    private readonly SolidColorBrush _okBrush = new((Color)ColorConverter.ConvertFromString("#FF35C58A"));
-    private readonly SolidColorBrush _warnBrush = new((Color)ColorConverter.ConvertFromString("#FFF2B24C"));
-    private readonly SolidColorBrush _errorBrush = new((Color)ColorConverter.ConvertFromString("#FFF06262"));
-    private readonly SolidColorBrush _idleBrush = new((Color)ColorConverter.ConvertFromString("#FF66748A"));
     private readonly System.Windows.Forms.NotifyIcon _tray;
     private readonly DispatcherTimer _placementTimer = new() { Interval = TimeSpan.FromMilliseconds(400) };
     private bool _exiting;
@@ -57,9 +52,8 @@ public partial class MainWindow : Window
         });
         _captions = new CaptionStore();
         _session = new TranslationSession(_settings, _captions, options => new TrtcClient(options, Dispatcher));
-        SetSource(_settings.UseMicrophone ? AudioSourceKind.Microphone : AudioSourceKind.SystemLoopback);
+        SetSource(AudioSourceKind.SystemLoopback);
 
-        CaptionList.DataContext = _items;
         CaptionList.ItemsSource = _items;
 
         _languages.Load(_settings);
@@ -71,10 +65,9 @@ public partial class MainWindow : Window
         DeviceCombo.SelectionChanged += (_, _) =>
         {
             if (_loadingDevices || DeviceCombo.SelectedItem is not AudioDeviceInfo info) return;
-            SetSource(info.Kind);
             SelectDevice(info);
         };
-        LoadDevices(PreferredDevice);
+        LoadDevices(_settings.LoopbackDeviceId);
         _deviceMonitor = new AudioDeviceMonitor(() => Dispatcher.InvokeAsync(() =>
         {
             if (_deviceMonitor == null) return;
@@ -84,7 +77,7 @@ public partial class MainWindow : Window
         _deviceTimer.Tick += (_, _) =>
         {
             _deviceTimer.Stop();
-            LoadDevices(PreferredDevice);
+            LoadDevices(_settings.LoopbackDeviceId);
         };
         Loaded += (_, _) => OpenDesktop();
         SourceInitialized += (_, _) => ListenForTabs();
@@ -96,7 +89,7 @@ public partial class MainWindow : Window
 
         _session.StatusChanged += OnSessionStatus;
         _session.Notice += text => ShowBanner(text, isError: false);
-        _captions.Changed += OnCaptionsChanged;
+        _captions.Invalidated += ScheduleCaptionRefresh;
 
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
         _timer.Tick += OnTimerTick;
@@ -125,16 +118,10 @@ public partial class MainWindow : Window
     private void ReportSaveFailure() =>
         ShowBanner("设置未能写入磁盘，请检查配置目录权限和可用空间。", isError: true);
 
-    private string? PreferredDevice => _settings.UseMicrophone
-        ? _settings.MicrophoneDeviceId : _settings.LoopbackDeviceId;
-
     private void SetSource(AudioSourceKind kind)
     {
         _session.SelectedSourceKind = kind;
-        if (kind != AudioSourceKind.ChromeTab)
-            _settings.UseMicrophone = kind == AudioSourceKind.Microphone;
         SystemSourceButton.IsChecked = kind == AudioSourceKind.SystemLoopback;
-        MicSourceButton.IsChecked = kind == AudioSourceKind.Microphone;
         ChromeSourceButton.IsChecked = kind == AudioSourceKind.ChromeTab;
         UpdateSourceControls();
     }
@@ -144,7 +131,7 @@ public partial class MainWindow : Window
         var chrome = _session.SelectedSourceKind == AudioSourceKind.ChromeTab;
         var idle = _phase == SessionPhase.Idle;
         ChromeSourceButton.IsEnabled = SystemSourceButton.IsEnabled =
-            MicSourceButton.IsEnabled = _phase != SessionPhase.Stopping;
+            _phase != SessionPhase.Stopping;
         DeviceCombo.Visibility = RefreshDevicesButton.Visibility = chrome ? Visibility.Collapsed : Visibility.Visible;
         ChromeHint.Visibility = chrome ? Visibility.Visible : Visibility.Collapsed;
         ChromeHint.Text = !idle ? "正在使用 Chrome 标签页" : _session.PreparedTab switch
@@ -170,18 +157,16 @@ public partial class MainWindow : Window
 
         if (devices.Count == 0)
         {
-            ShowBanner("未检测到可用的音频设备。请检查声卡、扬声器或麦克风是否已连接。", isError: true);
+            ShowBanner("未检测到可用的播放设备。请检查扬声器或耳机是否已连接。", isError: true);
             DeviceCombo.SelectedItem = null;
             return;
         }
 
-        var selected = devices.FirstOrDefault(d => d.Kind == _session.SelectedSourceKind && d.PersistentId == preferredId)
-                       ?? devices.FirstOrDefault(d => d.IsDefault && d.Kind == _session.SelectedSourceKind)
-                       ?? devices.FirstOrDefault(d => d.Kind == _session.SelectedSourceKind);
+        var selected = devices.FirstOrDefault(d => d.PersistentId == preferredId)
+                       ?? devices.FirstOrDefault(d => d.IsDefault)
+                       ?? devices[0];
         DeviceCombo.SelectedItem = selected;
-        if (selected == null)
-            ShowBanner("当前输入源没有可用设备，请切换输入源或刷新设备。", isError: true);
-        else if (selected.DeviceId == preferredId)
+        if (selected.DeviceId == preferredId)
             _session.SelectDevice(selected);
         else
             SelectDevice(selected);
@@ -226,7 +211,7 @@ public partial class MainWindow : Window
 
     private void ShowModelChip()
     {
-        ModelChip.Text = _settings.UseDoubao ? "豆包同传 2.0" : _settings.UseTrtc ? "腾讯 TRTC 2.0" : _settings.UseTencent ? "腾讯 TRTC" : _settings.BailianModel;
+        ModelChip.Text = _settings.ModelName;
         ModelChip.ToolTip = string.IsNullOrWhiteSpace(ModelChip.Text) ? null : ModelChip.Text;
     }
 
@@ -357,7 +342,7 @@ public partial class MainWindow : Window
     private void SourceButton_Click(object sender, RoutedEventArgs e)
     {
         var kind = ReferenceEquals(sender, ChromeSourceButton) ? AudioSourceKind.ChromeTab :
-            ReferenceEquals(sender, SystemSourceButton) ? AudioSourceKind.SystemLoopback : AudioSourceKind.Microphone;
+            AudioSourceKind.SystemLoopback;
         var previous = _session.SelectedSourceKind;
         var changed = previous != kind;
         if (kind == AudioSourceKind.ChromeTab && _phase != SessionPhase.Idle)
@@ -373,11 +358,11 @@ public partial class MainWindow : Window
         }
         UpdateStartButton();
         if (!changed) return;
-        LoadDevices(PreferredDevice);
+        LoadDevices(_settings.LoopbackDeviceId);
         if (_phase != SessionPhase.Idle && DeviceCombo.SelectedItem == null)
         {
             SetSource(previous);
-            LoadDevices(PreferredDevice);
+            LoadDevices(_settings.LoopbackDeviceId);
             ShowBanner("目标设备不可用，仍使用原音源。", isError: true);
         }
     }
@@ -392,16 +377,12 @@ public partial class MainWindow : Window
 
     private void RefreshDevicesButton_Click(object sender, RoutedEventArgs e)
     {
-        LoadDevices(PreferredDevice);
+        LoadDevices(_settings.LoopbackDeviceId);
     }
 
     private void SelectDevice(AudioDeviceInfo info)
     {
-        var id = info.IsDefault ? null : info.DeviceId;
-        if (info.Kind == AudioSourceKind.SystemLoopback)
-            _settings.LoopbackDeviceId = id;
-        else
-            _settings.MicrophoneDeviceId = id;
+        _settings.LoopbackDeviceId = info.IsDefault ? null : info.DeviceId;
 
         _session.SelectDevice(info);
     }
@@ -410,7 +391,7 @@ public partial class MainWindow : Window
     {
         if (_phase == SessionPhase.Idle)
         {
-            if (!_settings.UseDoubao && !_settings.UseTencent && !_settings.UseTrtc && (string.IsNullOrWhiteSpace(_settings.ApiKey) || string.IsNullOrWhiteSpace(_settings.BailianModel)))
+            if (_settings.Provider == TranslationProvider.Bailian && (string.IsNullOrWhiteSpace(_settings.ApiKey) || string.IsNullOrWhiteSpace(_settings.BailianModel)))
             {
                 ShowBanner("请先填写阿里云百炼 API Key 和模型名称。", isError: true);
                 OpenSettings();
@@ -572,17 +553,12 @@ public partial class MainWindow : Window
             _phase = status.Phase;
 
             StatusText.Text = status.Message;
-            StatusDot.Fill = status.Phase switch
+            StatusDot.Fill = (Brush)FindResource(status.Phase switch
             {
-                SessionPhase.Running => _okBrush,
-                SessionPhase.Connecting => _warnBrush,
-                SessionPhase.Stopping => _warnBrush,
-                _ => _errorBrush,
-            };
-            if (status.Phase == SessionPhase.Idle && status.Error == null)
-            {
-                StatusDot.Fill = _idleBrush;
-            }
+                SessionPhase.Running => "SuccessBrush",
+                SessionPhase.Connecting or SessionPhase.Stopping => "WarnBrush",
+                _ => status.Error == null ? "MutedBrush" : "DangerBrush"
+            });
 
             if (!string.IsNullOrEmpty(status.Error))
             {
@@ -596,51 +572,44 @@ public partial class MainWindow : Window
         });
     }
 
-    private void OnCaptionsChanged(CaptionSnapshot snapshot)
+    private void ScheduleCaptionRefresh()
     {
-        Dispatcher.InvokeAsync(() =>
+        if (Interlocked.Exchange(ref _captionRefreshPending, 1) != 0) return;
+        Dispatcher.InvokeAsync(RefreshCaptions, DispatcherPriority.Background);
+    }
+
+    private void RefreshCaptions()
+    {
+        // 先清标志，读取期间到达的事件会再调度一次，不丢最后一帧。
+        Interlocked.Exchange(ref _captionRefreshPending, 0);
+        var snapshot = _captions.GetSnapshot();
+        _desktop?.RenderSnapshot(snapshot);
+        var lines = snapshot.Entries;
+
+        // 序号连续递增，只可能从头部裁剪或整体重置。
+        if (_items.Count > 0)
         {
-            _desktop?.RenderSnapshot(snapshot);
-            var incoming = snapshot.Entries.ToDictionary(e => e.Sequence);
+            if (lines.Count == 0 || _items[0].Sequence > lines[0].Sequence || _items[^1].Sequence > lines[^1].Sequence)
+                _items.Clear();
+            else
+                while (_items.Count > 0 && _items[0].Sequence < lines[0].Sequence) _items.RemoveAt(0);
+        }
 
-            // 删除已不在快照中的条目（超出上限时从头部裁剪）。
-            for (var i = _items.Count - 1; i >= 0; i--)
-            {
-                if (!incoming.ContainsKey(_items[i].Sequence))
-                {
-                    _itemsById.Remove(_items[i].Sequence);
-                    _items.RemoveAt(i);
-                }
-            }
+        for (var i = 0; i < lines.Count; i++)
+        {
+            if (i < _items.Count) _items[i].Update(lines[i]);
+            else _items.Add(new CaptionItemViewModel(lines[i]));
+        }
 
-            foreach (var line in snapshot.Entries)
-            {
-                if (_itemsById.TryGetValue(line.Sequence, out var existing))
-                {
-                    existing.Update(line);
-                }
-                else
-                {
-                    var added = new CaptionItemViewModel(line);
-                    _itemsById[line.Sequence] = added;
-                    _items.Add(added);
-                }
-            }
-
-            EmptyHint.Visibility = _items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-            CaptionCountText.Text = _items.Count + " 条字幕";
-
-            if (AutoFollowCheck.IsChecked == true && _items.Count > 0)
-            {
-                CaptionScroll.ScrollToEnd();
-            }
-        });
+        EmptyHint.Visibility = _items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        CaptionCountText.Text = _items.Count + " 条字幕";
+        if (AutoFollowCheck.IsChecked == true && _items.Count > 0) CaptionScroll.ScrollToEnd();
     }
 
     private void OnTimerTick(object? sender, EventArgs e)
     {
-        var status = _session.GetStatus();
-        var idle = status.Phase == SessionPhase.Idle;
+        var phase = _session.Phase;
+        var idle = phase == SessionPhase.Idle;
         var visible = IsVisible && WindowState != WindowState.Minimized && !_exiting;
         var tab = _session.SelectedSourceKind == AudioSourceKind.ChromeTab;
         double level;
@@ -651,13 +620,14 @@ public partial class MainWindow : Window
             _preview.Dispose();
             level = idle ? _session.PreparedTab?.PreviewLevel ?? 0 : _session.InputLevel;
         }
-        LevelFill.Background = idle || status.Phase == SessionPhase.Stopping
+        LevelFill.Background = idle || phase == SessionPhase.Stopping
             ? Brushes.DimGray : (Brush)Resources["LevelGradient"];
         LevelFill.Width = 72 * Math.Clamp(level * 110, 0, 1);
-        if (status.AudioSeconds != _lastAudioSeconds)
+        var seconds = _session.AudioSeconds;
+        if (seconds != _lastAudioSeconds)
         {
-            _lastAudioSeconds = status.AudioSeconds;
-            TimeText.Text = $"{status.AudioSeconds / 60:00}:{status.AudioSeconds % 60:00}";
+            _lastAudioSeconds = seconds;
+            TimeText.Text = $"{seconds / 60:00}:{seconds % 60:00}";
         }
     }
 

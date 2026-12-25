@@ -13,10 +13,12 @@ public sealed class PcmResampler
     private readonly int _inputChannels;
     private readonly int _bytesPerSample;
     private readonly float _channelScale;
-    private readonly double _ratio;
+    private readonly bool _isFloat;
     private readonly int _outputSampleRate;
 
-    private double _phase;
+    private long _phase;
+    private int _samples;
+    private byte[] _buffer = [];
     private double _sum;
 
     public PcmResampler(WaveFormat inputFormat, int outputSampleRate = 16000)
@@ -27,81 +29,60 @@ public sealed class PcmResampler
 
         // 共享模式 MixFormat 可能是 32 位浮点（通常以 WAVE_FORMAT_EXTENSIBLE 封装）；
         // 其余按整数位深处理，避免把 32 位整数 PCM 误判为浮点。
-        var isFloat = inputFormat.Encoding == WaveFormatEncoding.IeeeFloat
+        _isFloat = inputFormat.Encoding == WaveFormatEncoding.IeeeFloat
                       || (inputFormat.Encoding == WaveFormatEncoding.Extensible
                           && inputFormat is WaveFormatExtensible extensible
                           && extensible.SubFormat == new Guid("00000003-0000-0010-8000-00aa00389b71"));
-        _bytesPerSample = isFloat ? 4 : inputFormat.BitsPerSample / 8;
+        _bytesPerSample = inputFormat.BitsPerSample / 8;
 
-        if (_bytesPerSample <= 0 || _inputChannels <= 0 || _inputSampleRate <= 0)
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(outputSampleRate);
+        if (inputFormat.BitsPerSample is not (8 or 16 or 24 or 32) || (_isFloat && _bytesPerSample != 4) || _inputChannels <= 0 || _inputSampleRate <= 0)
         {
             throw new NotSupportedException($"不支持的音频采样格式：{inputFormat}");
         }
 
         ChannelsToMix = Math.Min(_inputChannels, 2);
         _channelScale = 1f / ChannelsToMix;
-        _ratio = (double)_inputSampleRate / _outputSampleRate;
     }
 
     public int ChannelsToMix { get; }
 
     public int OutputSampleRate => _outputSampleRate;
 
-    /// <summary>输入一段 16 位交错音频，返回转换后的 16 kHz 单声道 PCM 字节。</summary>
-    public byte[] Process(byte[] interleavedBytes, int byteCount)
+    /// <summary>返回独立的单声道 PCM16 数组。</summary>
+    public byte[] Process(byte[] interleavedBytes, int byteCount) =>
+        Convert(interleavedBytes.AsSpan(0, byteCount)).ToArray();
+
+    // 采集线程同步消费，返回的视图只在下一次转换前有效。
+    internal ReadOnlySpan<byte> Convert(ReadOnlySpan<byte> input)
     {
         var frameSize = _bytesPerSample * _inputChannels;
-        var frames = byteCount / frameSize;
-        if (frames <= 0)
-        {
-            return Array.Empty<byte>();
-        }
+        var frames = input.Length / frameSize;
+        if (_inputSampleRate == _outputSampleRate && _inputChannels == 1 && _bytesPerSample == 2)
+            return input[..(frames * 2)];
 
-        var output = new byte[(int)(frames / _ratio + 2) * 2];
+        // 整数相位跨回调保留余数，避免 44.1 kHz 等采样率下产生舍入漂移。
+        var length = checked((int)((_phase + (long)frames * _outputSampleRate) / _inputSampleRate * 2));
+        if (_buffer.Length < length) _buffer = new byte[length];
         var written = 0;
-
-        if (_ratio >= 1.0)
+        for (var f = 0; f < frames; f++)
         {
-            // 降采样：每个输出样本取覆盖窗口内输入样本的平均值，作为轻量抗混叠滤波。
-            for (var f = 0; f < frames; f++)
+            _sum += ReadMonoSample(input, f * frameSize);
+            _samples++;
+            _phase += _outputSampleRate;
+            if (_phase < _inputSampleRate) continue;
+
+            var value = _sum / _samples;
+            _sum = 0;
+            _samples = 0;
+            do
             {
-                _phase += 1.0;
-                _sum += ReadMonoSample(interleavedBytes, f * frameSize);
-
-                if (_phase >= _ratio)
-                {
-                    var value = _sum / _phase;
-                    _sum = 0;
-                    _phase -= _ratio;
-                    written = WriteSample(output, written, value);
-                }
-            }
-        }
-        else
-        {
-            // 升采样（输入低于 16 kHz）：采样保持，保证时间轴正确。
-            var step = _phase;
-            for (var f = 0; f < frames; f++)
-            {
-                var value = ReadMonoSample(interleavedBytes, f * frameSize);
-                step += 1.0;
-                while (step >= _ratio)
-                {
-                    step -= _ratio;
-                    written = WriteSample(output, written, value);
-                }
-            }
-            _phase = step;
+                written = WriteSample(_buffer, written, value);
+                _phase -= _inputSampleRate;
+            } while (_phase >= _inputSampleRate);
         }
 
-        if (written == output.Length)
-        {
-            return output;
-        }
-
-        var trimmed = new byte[written];
-        Buffer.BlockCopy(output, 0, trimmed, 0, written);
-        return trimmed;
+        return _buffer.AsSpan(0, written);
     }
 
     private static int WriteSample(byte[] output, int offset, double value)
@@ -115,7 +96,7 @@ public sealed class PcmResampler
         return offset + 2;
     }
 
-    private double ReadMonoSample(byte[] buffer, int frameOffset)
+    private double ReadMonoSample(ReadOnlySpan<byte> buffer, int frameOffset)
     {
         double sum = 0;
         for (var ch = 0; ch < ChannelsToMix; ch++)
@@ -125,14 +106,15 @@ public sealed class PcmResampler
         return sum * _channelScale;
     }
 
-    private double ReadChannel(byte[] buffer, int offset)
+    private double ReadChannel(ReadOnlySpan<byte> buffer, int offset)
     {
         switch (_bytesPerSample)
         {
             case 2:
                 return (short)(buffer[offset] | (buffer[offset + 1] << 8)) / 32768.0;
             case 4:
-                return BitConverter.ToSingle(buffer, offset);
+                return _isFloat ? BitConverter.ToSingle(buffer[offset..])
+                    : BitConverter.ToInt32(buffer[offset..]) / 2147483648.0;
             case 3:
             {
                 var value = buffer[offset] | (buffer[offset + 1] << 8) | ((sbyte)buffer[offset + 2] << 16);

@@ -7,7 +7,7 @@ public interface IAudioSource : IDisposable
 {
     string DisplayName { get; }
 
-    /// <summary>采集到的原始音频：交错 16 位有符号 PCM，声道数由 <see cref="Channels"/> 给出。</summary>
+    /// <summary>按 Format 交付原始音频，缓冲区仅在同步回调期间有效。</summary>
     event Action<byte[]>? DataAvailable;
 
     /// <summary>采集因设备被移除、音频服务重启等原因意外中止。</summary>

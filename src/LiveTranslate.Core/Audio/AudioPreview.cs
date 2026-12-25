@@ -16,14 +16,14 @@ internal sealed class AudioPreview : IDisposable
             _deviceId = device.DeviceId;
             try
             {
-                _source = AudioDevices.Open(device.Kind, device.DeviceId);
+                _source = AudioDevices.OpenLoopback(device.DeviceId);
                 var converter = new PcmResampler(_source.Format);
                 var meter = _meter = new AudioLevelMeter();
                 _source.DataAvailable += raw =>
                 {
-                    var pcm = converter.Process(raw, raw.Length);
+                    var pcm = converter.Convert(raw);
                     if (pcm.Length == 0) return;
-                    meter.Add(pcm, pcm.Length);
+                    meter.Add(pcm);
                     Volatile.Write(ref _lastSample, Environment.TickCount64);
                 };
                 _source.Start();

@@ -19,7 +19,7 @@ public sealed class AudioDeviceMonitor : IMMNotificationClient, IDisposable
     public void OnDeviceRemoved(string deviceId) => _changed();
     public void OnDefaultDeviceChanged(DataFlow flow, Role role, string defaultDeviceId)
     {
-        if (role == Role.Multimedia) _changed();
+        if (flow == DataFlow.Render && role == Role.Multimedia) _changed();
     }
 
     public void OnPropertyValueChanged(string deviceId, PropertyKey key) { }

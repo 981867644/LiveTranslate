@@ -1,5 +1,4 @@
 using NAudio.CoreAudioApi;
-using NAudio.Wave;
 
 namespace LiveTranslate.Core.Audio;
 
@@ -8,18 +7,14 @@ public enum AudioSourceKind
     /// <summary>采集电脑正在播放的声音（WASAPI 环回）。</summary>
     SystemLoopback,
 
-    /// <summary>采集麦克风等输入设备。</summary>
-    Microphone,
-
     /// <summary>Chrome 原生共享选择器授权的单个标签页。</summary>
     ChromeTab,
 }
 
 /// <summary>
-/// 面向界面的音频输入源描述。
-/// DeviceId 约定：环回设备为 "render:{端点ID}"，麦克风为 "capture:{端点ID}"。
+/// 系统播放设备，DeviceId 为 "render:{端点ID}"。
 /// </summary>
-public sealed record AudioDeviceInfo(AudioSourceKind Kind, string DeviceId, string DisplayName, bool IsDefault)
+public sealed record AudioDeviceInfo(string DeviceId, string DisplayName, bool IsDefault)
 {
     /// <summary>设备的稳定标识（不含易变的默认标记）。</summary>
     public string PersistentId => DeviceId;
@@ -35,9 +30,7 @@ public sealed class AudioDeviceUnavailableException : Exception
 public static class AudioDevices
 {
     public const string RenderPrefix = "render:";
-    public const string CapturePrefix = "capture:";
 
-    /// <summary>枚举全部输入源：系统播放（环回）在前，麦克风在后。</summary>
     public static IReadOnlyList<AudioDeviceInfo> Enumerate()
     {
         var list = new List<AudioDeviceInfo>();
@@ -46,14 +39,15 @@ public static class AudioDevices
 
         try
         {
+            var defaultId = GetDefaultId(enumerator);
             foreach (var device in enumerator.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active))
             {
                 using (device)
                 {
-                    var isDefault = SafeIsDefault(enumerator, device.ID, DataFlow.Render);
+                    var id = device.ID;
+                    var isDefault = string.Equals(defaultId, id, StringComparison.OrdinalIgnoreCase);
                     list.Add(new AudioDeviceInfo(
-                        AudioSourceKind.SystemLoopback,
-                        RenderPrefix + device.ID,
+                        RenderPrefix + id,
                         "系统声音 · " + FriendlyName(device, "播放设备") + (isDefault ? "（默认）" : ""),
                         isDefault));
                 }
@@ -61,50 +55,23 @@ public static class AudioDevices
         }
         catch (Exception)
         {
-            // 没有播放设备或音频服务异常时，继续枚举麦克风。
-        }
-
-        try
-        {
-            foreach (var device in enumerator.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active))
-            {
-                using (device)
-                {
-                    var isDefault = SafeIsDefault(enumerator, device.ID, DataFlow.Capture);
-                    list.Add(new AudioDeviceInfo(
-                        AudioSourceKind.Microphone,
-                        CapturePrefix + device.ID,
-                        "麦克风 · " + FriendlyName(device, "录音设备") + (isDefault ? "（默认）" : ""),
-                        isDefault));
-                }
-            }
-        }
-        catch (Exception)
-        {
-            // 忽略：没有麦克风。
+            // 音频服务不可用时返回已发现的播放设备。
         }
 
         return list;
     }
 
-    /// <summary>
-    /// 打开音频源。preferredDeviceId 为 null 或设备已不存在时，回退到该类输入源的默认设备。
-    /// </summary>
-    public static IAudioSource Open(AudioSourceKind kind, string? preferredDeviceId)
+    public static IAudioSource OpenLoopback(string? preferredDeviceId)
     {
-        if (kind == AudioSourceKind.ChromeTab) return new ChromeTabSource();
-
         using var enumerator = new MMDeviceEnumerator();
-        var flow = kind == AudioSourceKind.SystemLoopback ? DataFlow.Render : DataFlow.Capture;
-
         MMDevice? device = null;
-        string? endpointId = ExtractEndpointId(preferredDeviceId, kind);
+        string? endpointId = ExtractEndpointId(preferredDeviceId);
         if (endpointId != null)
         {
             try
             {
                 var candidate = enumerator.GetDevice(endpointId);
-                if (candidate.State == DeviceState.Active)
+                if (candidate.DataFlow == DataFlow.Render && candidate.State == DeviceState.Active)
                 {
                     device = candidate;
                 }
@@ -119,47 +86,35 @@ public static class AudioDevices
             }
         }
 
-        device ??= enumerator.GetDefaultAudioEndpoint(flow, Role.Multimedia);
+        device ??= enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
 
         try
         {
-            return new WasapiCaptureSource(device, kind);
+            return new WasapiCaptureSource(device);
         }
         catch (Exception ex)
         {
             device.Dispose();
             throw new AudioDeviceUnavailableException(
-                kind == AudioSourceKind.SystemLoopback
-                    ? "无法打开系统播放设备进行环回采集（请确认设备正在输出声音且未被独占）。"
-                    : "无法打开麦克风设备（请检查系统隐私权限与设备占用情况）。",
+                "无法打开系统播放设备进行环回采集（请确认设备正在输出声音且未被独占）。",
                 ex);
         }
     }
 
-    public static string? ExtractEndpointId(string? persistentId, AudioSourceKind kind)
-    {
-        if (kind == AudioSourceKind.ChromeTab) return null;
-        var prefix = kind == AudioSourceKind.SystemLoopback ? RenderPrefix : CapturePrefix;
-        if (string.IsNullOrEmpty(persistentId) || !persistentId.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-        {
-            return null;
-        }
-        return persistentId.Substring(prefix.Length);
-    }
+    private static string? ExtractEndpointId(string? id) =>
+        id?.StartsWith(RenderPrefix, StringComparison.OrdinalIgnoreCase) == true
+            ? id[RenderPrefix.Length..] : null;
 
-    private static bool SafeIsDefault(MMDeviceEnumerator enumerator, string deviceId, DataFlow flow)
+    private static string? GetDefaultId(MMDeviceEnumerator enumerator)
     {
         try
         {
-            var defaultDevice = enumerator.GetDefaultAudioEndpoint(flow, Role.Multimedia);
-            using (defaultDevice)
-            {
-                return string.Equals(defaultDevice.ID, deviceId, StringComparison.OrdinalIgnoreCase);
-            }
+            using var device = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+            return device.ID;
         }
         catch (Exception)
         {
-            return false;
+            return null;
         }
     }
 

@@ -1,4 +1,3 @@
-using System.Text;
 using LiveTranslate.Core.Protocol;
 
 namespace LiveTranslate.Core.Captions;
@@ -49,6 +48,24 @@ public sealed class CaptionEntry
         set => TranslationFinalTick = value ? TranslationFinalTick ?? Environment.TickCount64 : null;
     }
 
+    private CaptionLine? _snapshot;
+
+    internal void Invalidate() => _snapshot = null;
+
+    internal CaptionLine Snapshot(bool live)
+    {
+        if (_snapshot == null || _snapshot.IsLive != live)
+        {
+            _snapshot = new CaptionLine(Sequence, SourceText, SourcePending, TranslationText,
+                TranslationPending, Language, SpeakerId, SourceFinal, TranslationFinal, live, CreatedAt)
+            {
+                SourceFinalTick = SourceFinalTick,
+                TranslationFinalTick = TranslationFinalTick
+            };
+        }
+        return _snapshot;
+    }
+
     public bool IsSourceEmpty => SourceText.Length == 0 && SourcePending.Length == 0;
 }
 
@@ -97,6 +114,8 @@ public sealed class CaptionStore
     }
 
     public event Action<CaptionSnapshot>? Changed;
+    // 界面可延迟到下一次调度再读取快照，合并同一批原文和译文事件。
+    internal event Action? Invalidated;
 
     public CaptionSnapshot GetSnapshot()
     {
@@ -108,27 +127,13 @@ public sealed class CaptionStore
 
     private CaptionSnapshot BuildSnapshotLocked()
     {
-        var lines = new List<CaptionLine>(_entries.Count);
-        foreach (var entry in _entries)
+        var lines = new CaptionLine[_entries.Count];
+        for (var i = 0; i < lines.Length; i++)
         {
-            lines.Add(new CaptionLine(
-                entry.Sequence,
-                entry.SourceText,
-                entry.SourcePending,
-                entry.TranslationText,
-                entry.TranslationPending,
-                entry.Language,
-                entry.SpeakerId,
-                entry.SourceFinal,
-                entry.TranslationFinal,
-                ReferenceEquals(entry, _live),
-                entry.CreatedAt)
-            {
-                SourceFinalTick = entry.SourceFinalTick,
-                TranslationFinalTick = entry.TranslationFinalTick
-            });
+            var entry = _entries[i];
+            lines[i] = entry.Snapshot(entry == _live);
         }
-        return new CaptionSnapshot(lines, _live != null) { SessionStartSequence = _sessionStartSequence };
+        return new CaptionSnapshot(Array.AsReadOnly(lines), _live != null) { SessionStartSequence = _sessionStartSequence };
     }
 
     // 保留主窗口历史，同时标记桌面字幕可以回看的起点。
@@ -213,6 +218,7 @@ public sealed class CaptionStore
         {
             if (_live != null)
             {
+                _live.Invalidate();
                 _live.SourceFinal = true;
                 _live.SourcePending = string.Empty;
                 _live.TranslationFinal = true;
@@ -242,10 +248,7 @@ public sealed class CaptionStore
     private bool ApplySourceDeltaLocked(TranscriptionDeltaEvent delta)
     {
         var entry = FindOrCreateSourceLocked(delta.ItemId);
-        if (entry == null)
-        {
-            return false;
-        }
+        entry.Invalidate();
 
         entry.SourceText = DeltaAccumulator.Combine(entry.SourceText, delta.Append, delta.Cumulative);
         entry.SourcePending = delta.Pending;
@@ -259,10 +262,7 @@ public sealed class CaptionStore
     private bool ApplySourceCompletedLocked(TranscriptionCompletedEvent completed)
     {
         var entry = FindOrCreateSourceLocked(completed.ItemId);
-        if (entry == null)
-        {
-            return false;
-        }
+        entry.Invalidate();
 
         entry.SourceText = completed.Transcript;
         entry.SourcePending = string.Empty;
@@ -282,10 +282,7 @@ public sealed class CaptionStore
     private bool ApplySourceFailedLocked(TranscriptionFailedEvent failed)
     {
         var entry = FindOrCreateSourceLocked(failed.ItemId);
-        if (entry == null)
-        {
-            return false;
-        }
+        entry.Invalidate();
 
         entry.SourceFinal = true;
         entry.SourcePending = string.Empty;
@@ -300,10 +297,7 @@ public sealed class CaptionStore
         }
 
         var entry = ResolveTranslationEntryLocked(created.ItemId, created.PreviousItemId);
-        if (entry == null)
-        {
-            return false;
-        }
+        if (entry.TranslationItemId == created.ItemId) return false;
         entry.TranslationItemId = created.ItemId;
         return true;
     }
@@ -311,10 +305,7 @@ public sealed class CaptionStore
     private bool ApplyTranslationDeltaLocked(TranslationDeltaEvent delta)
     {
         var entry = ResolveTranslationEntryLocked(delta.ItemId, null, delta.ResponseId);
-        if (entry == null)
-        {
-            return false;
-        }
+        entry.Invalidate();
 
         entry.TranslationText = DeltaAccumulator.Combine(entry.TranslationText, delta.Append, delta.Cumulative);
         entry.TranslationPending = delta.Pending;
@@ -328,10 +319,7 @@ public sealed class CaptionStore
     private bool ApplyTranslationDoneLocked(TranslationDoneEvent done)
     {
         var entry = ResolveTranslationEntryLocked(done.ItemId, null, done.ResponseId);
-        if (entry == null)
-        {
-            return false;
-        }
+        entry.Invalidate();
 
         if (!string.IsNullOrEmpty(done.Transcript))
         {
@@ -361,6 +349,7 @@ public sealed class CaptionStore
         // 译文按语音段落顺序生成：登记到最早一条尚无译文响应的段落。
         foreach (var entry in _entries)
         {
+            if (entry.Sequence < _sessionStartSequence) continue;
             if (string.IsNullOrEmpty(entry.ResponseId) && !entry.TranslationFinal)
             {
                 entry.ResponseId = created.ResponseId;
@@ -390,6 +379,7 @@ public sealed class CaptionStore
             return false;
         }
 
+        target.Invalidate();
         if (!string.IsNullOrEmpty(done.Transcript) && !target.TranslationFinal)
         {
             target.TranslationText = done.Transcript;
@@ -405,26 +395,13 @@ public sealed class CaptionStore
         return true;
     }
 
-    private CaptionEntry? FindOrCreateSourceLocked(string? itemId)
+    private CaptionEntry FindOrCreateSourceLocked(string? itemId)
     {
         if (!string.IsNullOrEmpty(itemId))
         {
-            foreach (var existing in _entries)
-            {
-                if (existing.SourceItemId == itemId)
-                {
-                    return existing;
-                }
-            }
+            if (FindBySourceItemLocked(itemId) is { } existing) return existing;
 
-            // Manual 模式或服务端未先发 speech_started：没有当前段落时新建，否则挂到当前段落。
-            if (_live == null || (!string.IsNullOrEmpty(_live.SourceItemId) && _live.SourceFinal))
-            {
-                _live = CreateEntryLocked(itemId, null);
-                return _live;
-            }
-
-            if (string.IsNullOrEmpty(_live.SourceItemId))
+            if (_live != null && string.IsNullOrEmpty(_live.SourceItemId))
             {
                 _live.SourceItemId = itemId;
                 return _live;
@@ -446,7 +423,7 @@ public sealed class CaptionStore
     /// 定位译文所属字幕。优先按译文 item_id / response_id 精确匹配；
     /// 否则按 previous_item_id（对应原文项）匹配；再否则取最早的"尚未定稿"段落。
     /// </summary>
-    private CaptionEntry? ResolveTranslationEntryLocked(string? translationItemId, string? previousItemId, string? responseId = null)
+    private CaptionEntry ResolveTranslationEntryLocked(string? translationItemId, string? previousItemId, string? responseId = null)
     {
         if (!string.IsNullOrEmpty(translationItemId))
         {
@@ -478,6 +455,7 @@ public sealed class CaptionStore
         // 按时间顺序取第一条尚未完成译文的段落；只有一个候选且其原文尚在流式输出时也可复用。
         foreach (var entry in _entries)
         {
+            if (entry.Sequence < _sessionStartSequence) continue;
             if (!entry.TranslationFinal && entry.TranslationText.Length == 0 && entry.TranslationPending.Length == 0)
             {
                 return entry;
@@ -496,8 +474,10 @@ public sealed class CaptionStore
 
     private CaptionEntry? FindByTranslationItemLocked(string itemId)
     {
-        foreach (var entry in _entries)
+        for (var i = _entries.Count - 1; i >= 0; i--)
         {
+            var entry = _entries[i];
+            if (entry.Sequence < _sessionStartSequence) break;
             if (entry.TranslationItemId == itemId)
             {
                 return entry;
@@ -508,8 +488,10 @@ public sealed class CaptionStore
 
     private CaptionEntry? FindBySourceItemLocked(string itemId)
     {
-        foreach (var entry in _entries)
+        for (var i = _entries.Count - 1; i >= 0; i--)
         {
+            var entry = _entries[i];
+            if (entry.Sequence < _sessionStartSequence) break;
             if (entry.SourceItemId == itemId)
             {
                 return entry;
@@ -524,8 +506,10 @@ public sealed class CaptionStore
         {
             return null;
         }
-        foreach (var entry in _entries)
+        for (var i = _entries.Count - 1; i >= 0; i--)
         {
+            var entry = _entries[i];
+            if (entry.Sequence < _sessionStartSequence) break;
             if (entry.ResponseId == responseId)
             {
                 return entry;
@@ -549,12 +533,8 @@ public sealed class CaptionStore
 
     private void RaiseChanged()
     {
-        CaptionSnapshot snapshot;
-        lock (_gate)
-        {
-            snapshot = BuildSnapshotLocked();
-        }
-        Changed?.Invoke(snapshot);
+        Invalidated?.Invoke();
+        Changed?.Invoke(GetSnapshot());
     }
 }
 
